@@ -24,7 +24,8 @@ data class Track(
     val artist: String,
     val url: String,
     val thumbnailUrl: String,
-    val duration: Long
+    val duration: Long,
+    val isPodcast: Boolean = false
 )
 
 data class Album(
@@ -55,6 +56,7 @@ data class HomeFeed(
 object YouTubeService {
     private var initialized = false
 
+    @Synchronized
     private fun ensureInit() {
         if (!initialized) {
             NewPipe.init(OkHttpDownloader())
@@ -63,15 +65,10 @@ object YouTubeService {
     }
 
     suspend fun loadHomeFeed(): HomeFeed = coroutineScope {
-        val albumsDeferred = async {
-            runCatching { searchAlbums("lançamentos álbuns Brasil") }.getOrDefault(emptyList())
-        }
-        val songsDeferred = async {
-            runCatching { searchSongs("músicas em alta lançamentos Brasil") }.getOrDefault(emptyList())
-        }
-        val bandsDeferred = async {
-            runCatching { searchArtists("bandas artistas Brasil") }.getOrDefault(emptyList())
-        }
+        ensureInit()
+        val albumsDeferred = async { runCatching { searchAlbums("lançamentos álbuns Brasil") }.getOrDefault(emptyList()) }
+        val songsDeferred = async { runCatching { searchSongs("músicas em alta lançamentos Brasil") }.getOrDefault(emptyList()) }
+        val bandsDeferred = async { runCatching { searchArtists("bandas artistas Brasil") }.getOrDefault(emptyList()) }
 
         HomeFeed(
             newAlbums = albumsDeferred.await().take(12),
@@ -81,6 +78,7 @@ object YouTubeService {
     }
 
     suspend fun searchAll(query: String): SearchResults = coroutineScope {
+        ensureInit()
         val songsDeferred = async { runCatching { searchSongs(query) }.getOrDefault(emptyList()) }
         val albumsDeferred = async { runCatching { searchAlbums(query) }.getOrDefault(emptyList()) }
         val artistsDeferred = async { runCatching { searchArtists(query) }.getOrDefault(emptyList()) }
@@ -105,6 +103,25 @@ object YouTubeService {
                     url = item.url,
                     thumbnailUrl = item.thumbnails.lastOrNull()?.url ?: "",
                     duration = item.duration
+                )
+            }
+    }
+
+    suspend fun searchPodcasts(query: String): List<Track> = withContext(Dispatchers.IO) {
+        ensureInit()
+        val extractor = ServiceList.YouTube.getSearchExtractor(query, listOf("videos"), "")
+        extractor.fetchPage()
+        extractor.initialPage.items
+            .filterIsInstance<StreamInfoItem>()
+            .filter { it.duration > 300 } // Episódios com mais de 5 minutos
+            .map { item ->
+                Track(
+                    title = item.name ?: "Episódio",
+                    artist = item.uploaderName ?: "Podcast",
+                    url = item.url,
+                    thumbnailUrl = item.thumbnails.lastOrNull()?.url ?: "",
+                    duration = item.duration,
+                    isPodcast = true
                 )
             }
     }
@@ -148,9 +165,7 @@ object YouTubeService {
                 title = item.name ?: "Sem título",
                 artist = item.uploaderName ?: info.uploaderName ?: "Desconhecido",
                 url = item.url,
-                thumbnailUrl = item.thumbnails.lastOrNull()?.url
-                    ?: info.thumbnails.lastOrNull()?.url
-                    ?: "",
+                thumbnailUrl = item.thumbnails.lastOrNull()?.url ?: info.thumbnails.lastOrNull()?.url ?: "",
                 duration = item.duration
             )
         }
@@ -164,6 +179,16 @@ object YouTubeService {
             .firstOrNull { it.format?.suffix == "m4a" }
             ?: info.audioStreams.maxByOrNull { it.averageBitrate }
         bestAudio?.content
+    }
+
+    suspend fun getVideoUrl(videoUrl: String): String? = withContext(Dispatchers.IO) {
+        ensureInit()
+        val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
+        val bestVideo = info.videoStreams
+            .firstOrNull { it.resolution == "720p" && it.format?.suffix == "mp4" }
+            ?: info.videoStreams.firstOrNull { it.format?.suffix == "mp4" }
+            ?: info.videoStreams.firstOrNull()
+        bestVideo?.content
     }
 }
 
