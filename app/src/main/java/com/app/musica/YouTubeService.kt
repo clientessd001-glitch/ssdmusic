@@ -1,6 +1,8 @@
 package com.app.musica
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -10,6 +12,8 @@ import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.util.concurrent.TimeUnit
@@ -22,6 +26,18 @@ data class Track(
     val duration: Long
 )
 
+data class Album(
+    val title: String,
+    val artist: String,
+    val url: String,
+    val thumbnailUrl: String
+)
+
+data class SearchResults(
+    val songs: List<Track> = emptyList(),
+    val albums: List<Album> = emptyList()
+)
+
 object YouTubeService {
     private var initialized = false
 
@@ -32,9 +48,18 @@ object YouTubeService {
         }
     }
 
-    suspend fun search(query: String): List<Track> = withContext(Dispatchers.IO) {
+    suspend fun searchAll(query: String): SearchResults = coroutineScope {
+        val songsDeferred = async { searchSongs(query) }
+        val albumsDeferred = async { searchAlbums(query) }
+        SearchResults(
+            songs = songsDeferred.await(),
+            albums = albumsDeferred.await()
+        )
+    }
+
+    suspend fun searchSongs(query: String): List<Track> = withContext(Dispatchers.IO) {
         ensureInit()
-        val extractor = ServiceList.YouTube.getSearchExtractor(query)
+        val extractor = ServiceList.YouTube.getSearchExtractor(query, listOf("music_songs"), "")
         extractor.fetchPage()
         extractor.initialPage.items
             .filterIsInstance<StreamInfoItem>()
@@ -47,6 +72,38 @@ object YouTubeService {
                     duration = item.duration
                 )
             }
+    }
+
+    suspend fun searchAlbums(query: String): List<Album> = withContext(Dispatchers.IO) {
+        ensureInit()
+        val extractor = ServiceList.YouTube.getSearchExtractor(query, listOf("music_albums"), "")
+        extractor.fetchPage()
+        extractor.initialPage.items
+            .filterIsInstance<PlaylistInfoItem>()
+            .map { item ->
+                Album(
+                    title = item.name ?: "Álbum sem título",
+                    artist = item.uploaderName ?: "Artista",
+                    url = item.url,
+                    thumbnailUrl = item.thumbnails.lastOrNull()?.url ?: ""
+                )
+            }
+    }
+
+    suspend fun getAlbumTracks(albumUrl: String): List<Track> = withContext(Dispatchers.IO) {
+        ensureInit()
+        val info = PlaylistInfo.getInfo(ServiceList.YouTube, albumUrl)
+        info.relatedItems.map { item ->
+            Track(
+                title = item.name ?: "Sem título",
+                artist = item.uploaderName ?: info.uploaderName ?: "Desconhecido",
+                url = item.url,
+                thumbnailUrl = item.thumbnails.lastOrNull()?.url
+                    ?: info.thumbnails.lastOrNull()?.url
+                    ?: "",
+                duration = item.duration
+            )
+        }
     }
 
     suspend fun getAudioUrl(videoUrl: String): String? = withContext(Dispatchers.IO) {
