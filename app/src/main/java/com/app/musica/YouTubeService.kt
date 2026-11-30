@@ -8,6 +8,7 @@ import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
@@ -33,9 +34,22 @@ data class Album(
     val thumbnailUrl: String
 )
 
+data class Artist(
+    val name: String,
+    val url: String,
+    val thumbnailUrl: String
+)
+
 data class SearchResults(
     val songs: List<Track> = emptyList(),
-    val albums: List<Album> = emptyList()
+    val albums: List<Album> = emptyList(),
+    val artists: List<Artist> = emptyList()
+)
+
+data class HomeFeed(
+    val newAlbums: List<Album> = emptyList(),
+    val trendingSongs: List<Track> = emptyList(),
+    val suggestedBands: List<Artist> = emptyList()
 )
 
 object YouTubeService {
@@ -48,12 +62,33 @@ object YouTubeService {
         }
     }
 
+    suspend fun loadHomeFeed(): HomeFeed = coroutineScope {
+        val albumsDeferred = async {
+            runCatching { searchAlbums("lançamentos álbuns Brasil") }.getOrDefault(emptyList())
+        }
+        val songsDeferred = async {
+            runCatching { searchSongs("músicas em alta lançamentos Brasil") }.getOrDefault(emptyList())
+        }
+        val bandsDeferred = async {
+            runCatching { searchArtists("bandas artistas Brasil") }.getOrDefault(emptyList())
+        }
+
+        HomeFeed(
+            newAlbums = albumsDeferred.await().take(12),
+            trendingSongs = songsDeferred.await().take(15),
+            suggestedBands = bandsDeferred.await().take(12)
+        )
+    }
+
     suspend fun searchAll(query: String): SearchResults = coroutineScope {
-        val songsDeferred = async { searchSongs(query) }
-        val albumsDeferred = async { searchAlbums(query) }
+        val songsDeferred = async { runCatching { searchSongs(query) }.getOrDefault(emptyList()) }
+        val albumsDeferred = async { runCatching { searchAlbums(query) }.getOrDefault(emptyList()) }
+        val artistsDeferred = async { runCatching { searchArtists(query) }.getOrDefault(emptyList()) }
+
         SearchResults(
             songs = songsDeferred.await(),
-            albums = albumsDeferred.await()
+            albums = albumsDeferred.await(),
+            artists = artistsDeferred.await()
         )
     }
 
@@ -84,6 +119,21 @@ object YouTubeService {
                 Album(
                     title = item.name ?: "Álbum sem título",
                     artist = item.uploaderName ?: "Artista",
+                    url = item.url,
+                    thumbnailUrl = item.thumbnails.lastOrNull()?.url ?: ""
+                )
+            }
+    }
+
+    suspend fun searchArtists(query: String): List<Artist> = withContext(Dispatchers.IO) {
+        ensureInit()
+        val extractor = ServiceList.YouTube.getSearchExtractor(query, listOf("music_artists"), "")
+        extractor.fetchPage()
+        extractor.initialPage.items
+            .filterIsInstance<ChannelInfoItem>()
+            .map { item ->
+                Artist(
+                    name = item.name ?: "Artista",
                     url = item.url,
                     thumbnailUrl = item.thumbnails.lastOrNull()?.url ?: ""
                 )
