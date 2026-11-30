@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -70,9 +71,10 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class FilterTab(val label: String) {
-    ALL("Tudo"),
+    HOME("Novidades"),
     SONGS("Músicas"),
     ALBUMS("Álbuns"),
+    ARTISTS("Bandas"),
     FAVORITES("Favoritos")
 }
 
@@ -134,26 +136,40 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
 
     var player by remember { mutableStateOf<MediaController?>(null) }
     var query by remember { mutableStateOf("") }
-    var selectedTab by remember { mutableStateOf(FilterTab.ALL) }
+    var activeSearchQuery by remember { mutableStateOf("") }
+    var selectedTab by remember { mutableStateOf(FilterTab.HOME) }
 
-    var songs by remember { mutableStateOf<List<Track>>(emptyList()) }
-    var albums by remember { mutableStateOf<List<Album>>(emptyList()) }
+    // Feed inicial (Novidades)
+    var homeFeed by remember { mutableStateOf<HomeFeed?>(null) }
+    var isLoadingHome by remember { mutableStateOf(true) }
+
+    // Resultados de busca
+    var searchResults by remember { mutableStateOf(SearchResults()) }
+    var isSearching by remember { mutableStateOf(false) }
     var favorites by remember { mutableStateOf(FavoritesStore.load(context)) }
 
+    // Tela de Detalhes do Álbum
     var selectedAlbum by remember { mutableStateOf<Album?>(null) }
     var albumTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var isLoadingAlbum by remember { mutableStateOf(false) }
 
+    // Tela de Detalhes da Banda/Artista
+    var selectedArtist by remember { mutableStateOf<Artist?>(null) }
+    var artistAlbums by remember { mutableStateOf<List<Album>>(emptyList()) }
+    var artistTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var isLoadingArtist by remember { mutableStateOf(false) }
+
+    // Fila e Player
     var queue by remember { mutableStateOf<List<Track>>(emptyList()) }
     var currentIndex by remember { mutableIntStateOf(-1) }
     val currentTrack = queue.getOrNull(currentIndex)
 
-    var isSearching by remember { mutableStateOf(false) }
     var isLoadingAudio by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
     var showExpandedPlayer by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
+    // Auto-update
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
 
@@ -227,10 +243,47 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         }
     }
 
-    BackHandler(enabled = showExpandedPlayer || selectedAlbum != null) {
+    fun openArtist(artist: Artist) {
+        selectedArtist = artist
+        artistAlbums = emptyList()
+        artistTracks = emptyList()
+        scope.launch {
+            isLoadingArtist = true
+            errorMsg = null
+            try {
+                val res = YouTubeService.searchAll(artist.name)
+                artistAlbums = res.albums.take(10)
+                artistTracks = res.songs.take(15)
+            } catch (e: Exception) {
+                errorMsg = "Erro ao carregar artista: ${e.message}"
+            }
+            isLoadingArtist = false
+        }
+    }
+
+    fun runSearch(term: String) {
+        if (term.isBlank()) {
+            activeSearchQuery = ""
+            return
+        }
+        activeSearchQuery = term
+        scope.launch {
+            isSearching = true
+            errorMsg = null
+            try {
+                searchResults = YouTubeService.searchAll(term)
+            } catch (e: Exception) {
+                errorMsg = "Erro na busca: ${e.message}"
+            }
+            isSearching = false
+        }
+    }
+
+    BackHandler(enabled = showExpandedPlayer || selectedAlbum != null || selectedArtist != null) {
         when {
             showExpandedPlayer -> showExpandedPlayer = false
             selectedAlbum != null -> selectedAlbum = null
+            selectedArtist != null -> selectedArtist = null
         }
     }
 
@@ -249,8 +302,18 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                 }
             })
         }
-        updateInfo = UpdateManager.checkForUpdate()
+        launch { updateInfo = UpdateManager.checkForUpdate() }
+        launch {
+            isLoadingHome = true
+            homeFeed = YouTubeService.loadHomeFeed()
+            isLoadingHome = false
+        }
     }
+
+    val isShowingSearch = activeSearchQuery.isNotBlank()
+    val displayAlbums = if (isShowingSearch) searchResults.albums else homeFeed?.newAlbums.orEmpty()
+    val displayArtists = if (isShowingSearch) searchResults.artists else homeFeed?.suggestedBands.orEmpty()
+    val displaySongs = if (isShowingSearch) searchResults.songs else homeFeed?.trendingSongs.orEmpty()
 
     Scaffold(
         containerColor = Color(0xFF0E0E12),
@@ -302,159 +365,224 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
             }
         }
     ) { padding ->
-        if (selectedAlbum != null) {
-            AlbumDetailScreen(
-                modifier = Modifier.padding(padding),
-                album = selectedAlbum!!,
-                tracks = albumTracks,
-                isLoading = isLoadingAlbum,
-                favorites = favorites,
-                currentTrackUrl = currentTrack?.url,
-                onBack = { selectedAlbum = null },
-                onPlayAll = { playFromQueue(albumTracks, 0) },
-                onShuffle = {
-                    val shuffled = albumTracks.shuffled()
-                    playFromQueue(shuffled, 0)
-                },
-                onTrackClick = { idx -> playFromQueue(albumTracks, idx) },
-                onToggleFavorite = ::toggleFavorite
-            )
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                Text("App Música", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(10.dp))
+        when {
+            selectedAlbum != null -> {
+                AlbumDetailScreen(
+                    modifier = Modifier.padding(padding),
+                    album = selectedAlbum!!,
+                    tracks = albumTracks,
+                    isLoading = isLoadingAlbum,
+                    favorites = favorites,
+                    currentTrackUrl = currentTrack?.url,
+                    onBack = { selectedAlbum = null },
+                    onPlayAll = { playFromQueue(albumTracks, 0) },
+                    onShuffle = { playFromQueue(albumTracks.shuffled(), 0) },
+                    onTrackClick = { idx -> playFromQueue(albumTracks, idx) },
+                    onToggleFavorite = ::toggleFavorite
+                )
+            }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text("Buscar músicas ou álbuns...") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    FilledIconButton(onClick = {
-                        if (query.isBlank()) return@FilledIconButton
-                        scope.launch {
-                            isSearching = true
-                            errorMsg = null
-                            try {
-                                val res = YouTubeService.searchAll(query)
-                                songs = res.songs
-                                albums = res.albums
-                            } catch (e: Exception) {
-                                errorMsg = "Erro na busca: ${e.message}"
+            selectedArtist != null -> {
+                ArtistDetailScreen(
+                    modifier = Modifier.padding(padding),
+                    artist = selectedArtist!!,
+                    albums = artistAlbums,
+                    tracks = artistTracks,
+                    isLoading = isLoadingArtist,
+                    favorites = favorites,
+                    currentTrackUrl = currentTrack?.url,
+                    onBack = { selectedArtist = null },
+                    onPlayAll = { playFromQueue(artistTracks, 0) },
+                    onAlbumClick = { openAlbum(it) },
+                    onTrackClick = { idx -> playFromQueue(artistTracks, idx) },
+                    onToggleFavorite = ::toggleFavorite
+                )
+            }
+
+            else -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("App Música", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        if (!isShowingSearch) {
+                            IconButton(onClick = {
+                                scope.launch {
+                                    isLoadingHome = true
+                                    homeFeed = YouTubeService.loadHomeFeed()
+                                    isLoadingHome = false
+                                }
+                            }) {
+                                Icon(Icons.Default.Refresh, contentDescription = "Atualizar novidades", tint = Color.Gray)
                             }
-                            isSearching = false
                         }
-                    }) {
-                        Icon(Icons.Default.Search, contentDescription = "Buscar")
                     }
-                }
 
-                Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
 
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(FilterTab.entries) { tab ->
-                        FilterChip(
-                            selected = selectedTab == tab,
-                            onClick = { selectedTab = tab },
-                            label = { Text(tab.label) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = {
+                                query = it
+                                if (it.isBlank()) activeSearchQuery = ""
+                            },
+                            placeholder = { Text("Buscar músicas, álbuns ou bandas...") },
+                            singleLine = true,
+                            trailingIcon = {
+                                if (query.isNotEmpty()) {
+                                    IconButton(onClick = {
+                                        query = ""
+                                        activeSearchQuery = ""
+                                    }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Limpar")
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
                         )
+                        Spacer(Modifier.width(8.dp))
+                        FilledIconButton(onClick = { runSearch(query) }) {
+                            Icon(Icons.Default.Search, contentDescription = "Buscar")
+                        }
                     }
-                }
 
-                errorMsg?.let {
-                    Spacer(Modifier.height(6.dp))
-                    Text(it, color = Color(0xFFFF6B6B), fontSize = 13.sp)
-                }
+                    Spacer(Modifier.height(10.dp))
 
-                Spacer(Modifier.height(10.dp))
-
-                if (isSearching) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(FilterTab.entries) { tab ->
+                            FilterChip(
+                                selected = selectedTab == tab,
+                                onClick = { selectedTab = tab },
+                                label = { Text(tab.label) }
+                            )
+                        }
                     }
-                } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if ((selectedTab == FilterTab.ALL || selectedTab == FilterTab.ALBUMS) && albums.isNotEmpty()) {
-                            item {
-                                Text("Álbuns", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.height(8.dp))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    items(albums) { album ->
-                                        Column(
-                                            modifier = Modifier
-                                                .width(136.dp)
-                                                .clickable { openAlbum(album) }
-                                        ) {
-                                            AsyncImage(
-                                                model = album.thumbnailUrl,
-                                                contentDescription = album.title,
-                                                modifier = Modifier
-                                                    .size(136.dp)
-                                                    .clip(RoundedCornerShape(12.dp)),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                            Spacer(Modifier.height(6.dp))
-                                            Text(
-                                                album.title,
-                                                color = Color.White,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                album.artist,
-                                                color = Color.Gray,
-                                                fontSize = 12.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+
+                    errorMsg?.let {
+                        Spacer(Modifier.height(6.dp))
+                        Text(it, color = Color(0xFFFF6B6B), fontSize = 13.sp)
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    val loading = if (isShowingSearch) isSearching else isLoadingHome
+                    if (loading && selectedTab != FilterTab.FAVORITES) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            // Carrossel de Álbuns / Novos Álbuns
+                            if ((selectedTab == FilterTab.HOME || selectedTab == FilterTab.ALBUMS) && displayAlbums.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = if (isShowingSearch) "Álbuns encontrados" else "Novos Álbuns",
+                                        color = Color.White,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        items(displayAlbums) { album ->
+                                            AlbumCard(
+                                                album = album,
+                                                showNewBadge = !isShowingSearch,
+                                                onClick = { openAlbum(album) }
                                             )
                                         }
                                     }
+                                    Spacer(Modifier.height(8.dp))
                                 }
-                                Spacer(Modifier.height(12.dp))
                             }
-                        }
 
-                        if (selectedTab == FilterTab.ALL || selectedTab == FilterTab.SONGS) {
-                            if (songs.isNotEmpty()) {
+                            // Carrossel de Bandas e Artistas (fotos redondas)
+                            if ((selectedTab == FilterTab.HOME || selectedTab == FilterTab.ARTISTS) && displayArtists.isNotEmpty()) {
                                 item {
-                                    Text("Músicas", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = if (isShowingSearch) "Bandas e Artistas" else "Sugestões de Bandas e Artistas",
+                                        color = Color.White,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                        items(displayArtists) { artist ->
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                modifier = Modifier
+                                                    .width(90.dp)
+                                                    .clickable { openArtist(artist) }
+                                            ) {
+                                                AsyncImage(
+                                                    model = artist.thumbnailUrl,
+                                                    contentDescription = artist.name,
+                                                    modifier = Modifier
+                                                        .size(82.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFF1F1F2B)),
+                                                    contentScale = ContentScale.Crop
+                                                )
+                                                Spacer(Modifier.height(6.dp))
+                                                Text(
+                                                    artist.name,
+                                                    color = Color.White,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
                                 }
-                                itemsIndexed(songs) { index, track ->
+                            }
+
+                            // Lista de Músicas / Em Alta
+                            if ((selectedTab == FilterTab.HOME || selectedTab == FilterTab.SONGS) && displaySongs.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = if (isShowingSearch) "Músicas" else "Novidades & Em Alta",
+                                        color = Color.White,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                itemsIndexed(displaySongs) { index, track ->
                                     TrackRow(
                                         track = track,
                                         isCurrent = track.url == currentTrack?.url,
                                         isFavorite = favorites.any { it.url == track.url },
-                                        onClick = { playFromQueue(songs, index) },
+                                        onClick = { playFromQueue(displaySongs, index) },
                                         onToggleFavorite = { toggleFavorite(track) }
                                     )
                                 }
                             }
-                        }
 
-                        if (selectedTab == FilterTab.FAVORITES) {
-                            if (favorites.isEmpty()) {
-                                item {
-                                    Text("Nenhuma música favorita ainda.", color = Color.Gray, fontSize = 14.sp)
-                                }
-                            } else {
-                                itemsIndexed(favorites) { index, track ->
-                                    TrackRow(
-                                        track = track,
-                                        isCurrent = track.url == currentTrack?.url,
-                                        isFavorite = true,
-                                        onClick = { playFromQueue(favorites, index) },
-                                        onToggleFavorite = { toggleFavorite(track) }
-                                    )
+                            // Aba Favoritos
+                            if (selectedTab == FilterTab.FAVORITES) {
+                                if (favorites.isEmpty()) {
+                                    item {
+                                        Text("Nenhuma música favorita ainda.", color = Color.Gray, fontSize = 14.sp)
+                                    }
+                                } else {
+                                    itemsIndexed(favorites) { index, track ->
+                                        TrackRow(
+                                            track = track,
+                                            isCurrent = track.url == currentTrack?.url,
+                                            isFavorite = true,
+                                            onClick = { playFromQueue(favorites, index) },
+                                            onToggleFavorite = { toggleFavorite(track) }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -577,6 +705,144 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun AlbumCard(
+    album: Album,
+    showNewBadge: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(136.dp)
+            .clickable { onClick() }
+    ) {
+        Box {
+            AsyncImage(
+                model = album.thumbnailUrl,
+                contentDescription = album.title,
+                modifier = Modifier
+                    .size(136.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF1F1F2B)),
+                contentScale = ContentScale.Crop
+            )
+            if (showNewBadge) {
+                Text(
+                    text = "NOVO",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF7C4DFF))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            album.title,
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            album.artist,
+            color = Color.Gray,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ArtistDetailScreen(
+    modifier: Modifier,
+    artist: Artist,
+    albums: List<Album>,
+    tracks: List<Track>,
+    isLoading: Boolean,
+    favorites: List<Track>,
+    currentTrackUrl: String?,
+    onBack: () -> Unit,
+    onPlayAll: () -> Unit,
+    onAlbumClick: (Album) -> Unit,
+    onTrackClick: (Int) -> Unit,
+    onToggleFavorite: (Track) -> Unit
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = Color.White)
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AsyncImage(
+                model = artist.thumbnailUrl,
+                contentDescription = artist.name,
+                modifier = Modifier.size(96.dp).clip(CircleShape).background(Color(0xFF1F1F2B)),
+                contentScale = ContentScale.Crop
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(artist.name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(6.dp))
+                Button(onClick = onPlayAll, enabled = tracks.isNotEmpty()) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Tocar principais")
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        if (isLoading) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (albums.isNotEmpty()) {
+                    item {
+                        Text("Álbuns", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(8.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(albums) { album ->
+                                AlbumCard(album = album, showNewBadge = false, onClick = { onAlbumClick(album) })
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+
+                if (tracks.isNotEmpty()) {
+                    item {
+                        Text("Músicas", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    }
+                    itemsIndexed(tracks) { index, track ->
+                        TrackRow(
+                            track = track,
+                            isCurrent = track.url == currentTrackUrl,
+                            isFavorite = favorites.any { it.url == track.url },
+                            onClick = { onTrackClick(index) },
+                            onToggleFavorite = { onToggleFavorite(track) }
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
