@@ -31,31 +31,32 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-// Paleta do Protótipo
 private val BgDark = Color(0xFF0A0A0F)
 private val CardDark = Color(0xFF151520)
 private val CardHighlight = Color(0xFF232038)
 private val AccentPurple = Color(0xFF7C4DFF)
 private val AccentCyan = Color(0xFF00E5FF)
 private val OfflineGreen = Color(0xFF00E676)
+private val LiveRed = Color(0xFFFF3D57)
 
 class MainActivity : ComponentActivity() {
     private var controller: MediaController? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -87,28 +88,25 @@ class MainActivity : ComponentActivity() {
 
 private enum class BottomTab(val label: String) {
     HOME("Novidades"),
+    PODCASTS("Podcasts"),
+    RADIOS("Rádios"),
     LIBRARY("Biblioteca")
 }
 
 private enum class HomeFilter(val label: String) {
-    ALL("Tudo"),
-    SONGS("Músicas"),
-    ALBUMS("Álbuns"),
-    ARTISTS("Bandas")
+    ALL("Tudo"), SONGS("Músicas"), ALBUMS("Álbuns"), ARTISTS("Bandas")
 }
 
 private enum class LibraryFilter(val label: String) {
-    PLAYLISTS("Playlists"),
-    FAV_TRACKS("Favoritas"),
-    FAV_ARTISTS("Artistas"),
-    OFFLINE("Offline")
+    PLAYLISTS("Playlists"), FAV_TRACKS("Favoritas"), FAV_ARTISTS("Artistas"), OFFLINE("Offline")
 }
 
 private fun formatDuration(seconds: Long): String {
     if (seconds <= 0) return "0:00"
-    val m = seconds / 60
+    val h = seconds / 3600
+    val m = (seconds % 3600) / 60
     val s = seconds % 60
-    return "%d:%02d".format(m, s)
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -122,13 +120,25 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     var homeFilter by remember { mutableStateOf(HomeFilter.ALL) }
     var libraryFilter by remember { mutableStateOf(LibraryFilter.PLAYLISTS) }
 
-    // Busca e Feed
+    // Novidades & Busca
     var query by remember { mutableStateOf("") }
     var activeSearchQuery by remember { mutableStateOf("") }
     var homeFeed by remember { mutableStateOf<HomeFeed?>(null) }
     var isLoadingHome by remember { mutableStateOf(true) }
     var searchResults by remember { mutableStateOf(SearchResults()) }
     var isSearching by remember { mutableStateOf(false) }
+
+    // Podcasts
+    var podcastQuery by remember { mutableStateOf("") }
+    var podcasts by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var isLoadingPodcasts by remember { mutableStateOf(false) }
+    var playbackSpeed by remember { mutableFloatStateOf(1f) }
+
+    // Rádios
+    var radioQuery by remember { mutableStateOf("") }
+    var radios by remember { mutableStateOf<List<RadioStation>>(emptyList()) }
+    var isLoadingRadios by remember { mutableStateOf(false) }
+    var currentRadio by remember { mutableStateOf<RadioStation?>(null) }
 
     // Biblioteca local
     var favTracks by remember { mutableStateOf(LibraryManager.loadFavoriteTracks(context)) }
@@ -154,11 +164,12 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     var newPlaylistName by remember { mutableStateOf("") }
     var trackToAddToPlaylist by remember { mutableStateOf<Track?>(null) }
 
-    // Fila e Player
+    // Fila, Player & Videoclipe
     var queue by remember { mutableStateOf<List<Track>>(emptyList()) }
     var currentIndex by remember { mutableIntStateOf(-1) }
     val currentTrack = queue.getOrNull(currentIndex)
     var isPlayingOffline by remember { mutableStateOf(false) }
+    var isVideoMode by remember { mutableStateOf(false) }
 
     var isLoadingAudio by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -171,39 +182,51 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
 
-    // Atualiza barra de progresso real do ExoPlayer
-    LaunchedEffect(player, isPlaying) {
+    // Atualiza barra de progresso e salva posição do podcast
+    LaunchedEffect(player, isPlaying, currentTrack, currentRadio) {
         while (true) {
             player?.let { p ->
-                currentPosMs = p.currentPosition.coerceAtLeast(0L)
-                if (p.duration > 0) durationMs = p.duration
+                if (currentRadio == null) {
+                    currentPosMs = p.currentPosition.coerceAtLeast(0L)
+                    if (p.duration > 0) durationMs = p.duration
+                    if (currentTrack?.isPodcast == true && currentPosMs > 5000L) {
+                        LibraryManager.savePodcastProgress(context, currentTrack.url, currentPosMs)
+                    }
+                }
             }
-            delay(500)
+            delay(1000)
+        }
+    }
+
+    // Carrega Podcasts/Rádios na primeira vez que abrir a aba
+    LaunchedEffect(bottomTab) {
+        if (bottomTab == BottomTab.PODCASTS && podcasts.isEmpty()) {
+            isLoadingPodcasts = true
+            podcasts = runCatching { YouTubeService.searchPodcasts("podcast Brasil completo") }.getOrDefault(emptyList())
+            isLoadingPodcasts = false
+        }
+        if (bottomTab == BottomTab.RADIOS && radios.isEmpty()) {
+            isLoadingRadios = true
+            radios = RadioService.getTopBrazilRadios()
+            isLoadingRadios = false
         }
     }
 
     fun toggleFavTrack(track: Track) {
-        favTracks = if (favTracks.any { it.url == track.url }) {
-            favTracks.filterNot { it.url == track.url }
-        } else {
-            listOf(track) + favTracks
-        }
+        favTracks = if (favTracks.any { it.url == track.url }) favTracks.filterNot { it.url == track.url } else listOf(track) + favTracks
         LibraryManager.saveFavoriteTracks(context, favTracks)
     }
 
     fun toggleFavArtist(artist: Artist) {
         favArtists = if (favArtists.any { it.name.equals(artist.name, ignoreCase = true) }) {
             favArtists.filterNot { it.name.equals(artist.name, ignoreCase = true) }
-        } else {
-            listOf(artist) + favArtists
-        }
+        } else listOf(artist) + favArtists
         LibraryManager.saveFavoriteArtists(context, favArtists)
     }
 
     fun createPlaylist(name: String) {
         if (name.isBlank()) return
-        val newPl = UserPlaylist(UUID.randomUUID().toString(), name.trim(), emptyList())
-        playlists = listOf(newPl) + playlists
+        playlists = listOf(UserPlaylist(UUID.randomUUID().toString(), name.trim(), emptyList())) + playlists
         LibraryManager.savePlaylists(context, playlists)
     }
 
@@ -215,9 +238,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
 
     fun addTrackToPlaylist(playlist: UserPlaylist, track: Track) {
         playlists = playlists.map { pl ->
-            if (pl.id == playlist.id && pl.tracks.none { it.url == track.url }) {
-                pl.copy(tracks = pl.tracks + track)
-            } else pl
+            if (pl.id == playlist.id && pl.tracks.none { it.url == track.url }) pl.copy(tracks = pl.tracks + track) else pl
         }
         LibraryManager.savePlaylists(context, playlists)
         selectedPlaylist = playlists.find { it.id == selectedPlaylist?.id }
@@ -239,8 +260,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         if (track.url in downloadingUrls) return
         scope.launch {
             downloadingUrls = downloadingUrls + track.url
-            val ok = LibraryManager.downloadTrack(context, track)
-            if (ok) {
+            if (LibraryManager.downloadTrack(context, track)) {
                 downloads = LibraryManager.loadDownloadedTracks(context)
             } else {
                 errorMsg = "Falha ao baixar: ${track.title}"
@@ -249,25 +269,64 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         }
     }
 
-    fun playFromQueue(newQueue: List<Track>, startIndex: Int) {
+    fun playRadio(station: RadioStation) {
+        currentRadio = station
+        isVideoMode = false
+        isPlayingOffline = false
+        playbackSpeed = 1f
+        player?.setPlaybackSpeed(1f)
+        scope.launch {
+            isLoadingAudio = true
+            errorMsg = null
+            try {
+                val metadata = MediaMetadata.Builder()
+                    .setTitle(station.name)
+                    .setArtist("Rádio ao vivo • ${station.state}")
+                    .setArtworkUri(Uri.parse(station.favicon))
+                    .build()
+                val item = MediaItem.Builder()
+                    .setUri(station.streamUrl)
+                    .setMediaMetadata(metadata)
+                    .build()
+                player?.setMediaItem(item)
+                player?.prepare()
+                player?.play()
+            } catch (e: Exception) {
+                errorMsg = "Erro na rádio: ${e.message}"
+            }
+            isLoadingAudio = false
+        }
+    }
+
+    fun playFromQueue(newQueue: List<Track>, startIndex: Int, forceVideo: Boolean = false, resumePosMs: Long? = null) {
         if (newQueue.isEmpty() || startIndex !in newQueue.indices) return
+        currentRadio = null
         queue = newQueue
         currentIndex = startIndex
+        isVideoMode = forceVideo
         val track = newQueue[startIndex]
 
         scope.launch {
             isLoadingAudio = true
             errorMsg = null
-            currentPosMs = 0L
+            val savedPodPos = if (track.isPodcast) LibraryManager.getPodcastProgress(context, track.url) else 0L
+            val startPos = resumePosMs ?: savedPodPos
+            currentPosMs = startPos
             durationMs = track.duration * 1000L
+
             try {
-                val offlineFile = LibraryManager.getOfflineFile(context, track.url)
-                val mediaUri: Uri? = if (offlineFile != null) {
-                    isPlayingOffline = true
-                    Uri.fromFile(offlineFile)
-                } else {
+                val mediaUri: Uri? = if (forceVideo) {
                     isPlayingOffline = false
-                    YouTubeService.getAudioUrl(track.url)?.let { Uri.parse(it) }
+                    YouTubeService.getVideoUrl(track.url)?.let { Uri.parse(it) }
+                } else {
+                    val offlineFile = LibraryManager.getOfflineFile(context, track.url)
+                    if (offlineFile != null) {
+                        isPlayingOffline = true
+                        Uri.fromFile(offlineFile)
+                    } else {
+                        isPlayingOffline = false
+                        YouTubeService.getAudioUrl(track.url)?.let { Uri.parse(it) }
+                    }
                 }
 
                 if (mediaUri != null && player != null) {
@@ -282,9 +341,13 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                         .build()
                     player?.setMediaItem(item)
                     player?.prepare()
+                    if (startPos > 0L) player?.seekTo(startPos)
+                    val speed = if (track.isPodcast) playbackSpeed else 1f
+                    player?.setPlaybackSpeed(speed)
                     player?.play()
                 } else {
-                    errorMsg = "Áudio indisponível para: ${track.title}"
+                    errorMsg = if (forceVideo) "Videoclipe indisponível." else "Áudio indisponível para: ${track.title}"
+                    if (forceVideo) isVideoMode = false
                 }
             } catch (e: Exception) {
                 errorMsg = "Erro ao tocar: ${e.message}"
@@ -294,11 +357,11 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     }
 
     fun playNext() {
-        if (currentIndex + 1 < queue.size) playFromQueue(queue, currentIndex + 1)
+        if (currentRadio == null && currentIndex + 1 < queue.size) playFromQueue(queue, currentIndex + 1)
     }
 
     fun playPrevious() {
-        if (currentIndex - 1 >= 0) playFromQueue(queue, currentIndex - 1)
+        if (currentRadio == null && currentIndex - 1 >= 0) playFromQueue(queue, currentIndex - 1)
     }
 
     fun openAlbum(album: Album) {
@@ -307,11 +370,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         scope.launch {
             isLoadingAlbum = true
             errorMsg = null
-            try {
-                albumTracks = YouTubeService.getAlbumTracks(album.url)
-            } catch (e: Exception) {
-                errorMsg = "Erro ao abrir álbum: ${e.message}"
-            }
+            try { albumTracks = YouTubeService.getAlbumTracks(album.url) } catch (e: Exception) { errorMsg = "Erro ao abrir álbum: ${e.message}" }
             isLoadingAlbum = false
         }
     }
@@ -327,28 +386,19 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                 val res = YouTubeService.searchAll(artist.name)
                 artistAlbums = res.albums.take(10)
                 artistTracks = res.songs.take(15)
-            } catch (e: Exception) {
-                errorMsg = "Erro ao carregar artista: ${e.message}"
-            }
+            } catch (e: Exception) { errorMsg = "Erro ao carregar artista: ${e.message}" }
             isLoadingArtist = false
         }
     }
 
     fun runSearch(term: String) {
-        if (term.isBlank()) {
-            activeSearchQuery = ""
-            return
-        }
+        if (term.isBlank()) { activeSearchQuery = ""; return }
         activeSearchQuery = term
         bottomTab = BottomTab.HOME
         scope.launch {
             isSearching = true
             errorMsg = null
-            try {
-                searchResults = YouTubeService.searchAll(term)
-            } catch (e: Exception) {
-                errorMsg = "Erro na busca: ${e.message}"
-            }
+            try { searchResults = YouTubeService.searchAll(term) } catch (e: Exception) { errorMsg = "Erro na busca: ${e.message}" }
             isSearching = false
         }
     }
@@ -366,12 +416,9 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         onBindController { mediaController ->
             player = mediaController
             mediaController.addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(playing: Boolean) {
-                    isPlaying = playing
-                }
-
+                override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_ENDED) playNext()
+                    if (playbackState == Player.STATE_ENDED && currentRadio == null) playNext()
                 }
             })
         }
@@ -392,21 +439,24 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         containerColor = BgDark,
         bottomBar = {
             Column {
-                // Mini-Player com barra de progresso
-                currentTrack?.let { track ->
-                    val progress = if (durationMs > 0) (currentPosMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+                // Mini-Player (Música, Podcast ou Rádio)
+                val hasActiveMedia = currentRadio != null || currentTrack != null
+                if (hasActiveMedia) {
+                    val title = currentRadio?.name ?: currentTrack!!.title
+                    val subtitle = currentRadio?.let { "AO VIVO • ${it.state}" } ?: currentTrack!!.artist
+                    val thumb = currentRadio?.favicon ?: currentTrack!!.thumbnailUrl
+                    val progress = if (currentRadio == null && durationMs > 0) (currentPosMs.toFloat() / durationMs).coerceIn(0f, 1f) else 1f
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                Brush.horizontalGradient(listOf(Color(0xFF1E1A36), Color(0xFF171724)))
-                            )
-                            .clickable { showExpandedPlayer = true }
+                            .background(Brush.horizontalGradient(listOf(Color(0xFF1E1A36), Color(0xFF171724))))
+                            .clickable { if (currentRadio == null) showExpandedPlayer = true }
                     ) {
                         LinearProgressIndicator(
                             progress = { progress },
                             modifier = Modifier.fillMaxWidth().height(2.5.dp),
-                            color = AccentPurple,
+                            color = if (currentRadio != null) LiveRed else AccentPurple,
                             trackColor = Color(0xFF2D2D3D)
                         )
                         Row(
@@ -414,29 +464,21 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             AsyncImage(
-                                model = track.thumbnailUrl,
+                                model = thumb,
                                 contentDescription = null,
-                                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
+                                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(CardDark),
                                 contentScale = ContentScale.Crop
                             )
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        track.title,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
+                                    Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                     if (isPlayingOffline) {
                                         Spacer(Modifier.width(6.dp))
                                         Icon(Icons.Default.OfflinePin, contentDescription = "Offline", tint = OfflineGreen, modifier = Modifier.size(14.dp))
                                     }
                                 }
-                                Text(track.artist, color = Color.Gray, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(subtitle, color = if (currentRadio != null) LiveRed else Color.Gray, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (isLoadingAudio) {
                                 CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp, color = AccentPurple)
@@ -444,37 +486,41 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                                 IconButton(onClick = { player?.let { if (it.isPlaying) it.pause() else it.play() } }) {
                                     Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play/Pause", tint = Color.White)
                                 }
-                                IconButton(onClick = { playNext() }, enabled = currentIndex + 1 < queue.size) {
-                                    Icon(Icons.Default.SkipNext, contentDescription = "Próxima", tint = if (currentIndex + 1 < queue.size) Color.White else Color.DarkGray)
+                                if (currentRadio == null) {
+                                    IconButton(onClick = { playNext() }, enabled = currentIndex + 1 < queue.size) {
+                                        Icon(Icons.Default.SkipNext, contentDescription = "Próxima", tint = if (currentIndex + 1 < queue.size) Color.White else Color.DarkGray)
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // Barra de Navegação Inferior
+                // Barra de Navegação Inferior (4 abas)
                 NavigationBar(containerColor = Color(0xFF101018)) {
                     NavigationBarItem(
                         selected = bottomTab == BottomTab.HOME,
-                        onClick = {
-                            bottomTab = BottomTab.HOME
-                            selectedAlbum = null
-                            selectedArtist = null
-                            selectedPlaylist = null
-                        },
+                        onClick = { bottomTab = BottomTab.HOME; selectedAlbum = null; selectedArtist = null; selectedPlaylist = null },
                         icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                        label = { Text("Novidades") }
+                        label = { Text("Novidades", fontSize = 11.sp) }
+                    )
+                    NavigationBarItem(
+                        selected = bottomTab == BottomTab.PODCASTS,
+                        onClick = { bottomTab = BottomTab.PODCASTS; selectedAlbum = null; selectedArtist = null; selectedPlaylist = null },
+                        icon = { Icon(Icons.Default.Podcasts, contentDescription = null) },
+                        label = { Text("Podcasts", fontSize = 11.sp) }
+                    )
+                    NavigationBarItem(
+                        selected = bottomTab == BottomTab.RADIOS,
+                        onClick = { bottomTab = BottomTab.RADIOS; selectedAlbum = null; selectedArtist = null; selectedPlaylist = null },
+                        icon = { Icon(Icons.Default.Radio, contentDescription = null) },
+                        label = { Text("Rádios", fontSize = 11.sp) }
                     )
                     NavigationBarItem(
                         selected = bottomTab == BottomTab.LIBRARY,
-                        onClick = {
-                            bottomTab = BottomTab.LIBRARY
-                            selectedAlbum = null
-                            selectedArtist = null
-                            selectedPlaylist = null
-                        },
+                        onClick = { bottomTab = BottomTab.LIBRARY; selectedAlbum = null; selectedArtist = null; selectedPlaylist = null },
                         icon = { Icon(Icons.Default.LibraryMusic, contentDescription = null) },
-                        label = { Text("Biblioteca") }
+                        label = { Text("Biblioteca", fontSize = 11.sp) }
                     )
                 }
             }
@@ -544,18 +590,133 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                 )
             }
 
+            // ABA PODCASTS
+            bottomTab == BottomTab.PODCASTS -> {
+                Column(modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Text("Podcasts", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = podcastQuery,
+                            onValueChange = { podcastQuery = it },
+                            placeholder = { Text("Buscar podcasts (ex: Flow, Podpah)...") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        FilledIconButton(
+                            onClick = {
+                                if (podcastQuery.isBlank()) return@FilledIconButton
+                                scope.launch {
+                                    isLoadingPodcasts = true
+                                    podcasts = runCatching { YouTubeService.searchPodcasts("${podcastQuery} podcast") }.getOrDefault(emptyList())
+                                    isLoadingPodcasts = false
+                                }
+                            },
+                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = AccentPurple)
+                        ) { Icon(Icons.Default.Search, contentDescription = "Buscar", tint = Color.White) }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (isLoadingPodcasts) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentPurple) }
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            itemsIndexed(podcasts) { idx, ep ->
+                                val savedPos = LibraryManager.getPodcastProgress(context, ep.url)
+                                TrackRow(
+                                    track = ep,
+                                    isCurrent = ep.url == currentTrack?.url && currentRadio == null,
+                                    isFavorite = favTracks.any { it.url == ep.url },
+                                    isDownloaded = downloads.any { it.url == ep.url },
+                                    isDownloading = ep.url in downloadingUrls,
+                                    extraSubtitle = if (savedPos > 5000L) "Continuar em ${formatDuration(savedPos / 1000)}" else null,
+                                    onClick = { playFromQueue(podcasts, idx) },
+                                    onToggleFav = { toggleFavTrack(ep) },
+                                    onDownload = { triggerDownload(ep) },
+                                    onAddToPlaylist = { trackToAddToPlaylist = ep }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ABA RÁDIOS ONLINE
+            bottomTab == BottomTab.RADIOS -> {
+                Column(modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Text("Rádios Online (Brasil)", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = radioQuery,
+                            onValueChange = { radioQuery = it },
+                            placeholder = { Text("Buscar rádio (ex: Jovem Pan, Band, FM)...") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        FilledIconButton(
+                            onClick = {
+                                scope.launch {
+                                    isLoadingRadios = true
+                                    radios = if (radioQuery.isBlank()) RadioService.getTopBrazilRadios() else RadioService.searchBrazilRadios(radioQuery)
+                                    isLoadingRadios = false
+                                }
+                            },
+                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = AccentPurple)
+                        ) { Icon(Icons.Default.Search, contentDescription = "Buscar", tint = Color.White) }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (isLoadingRadios) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentPurple) }
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(radios) { station ->
+                                val isSelected = currentRadio?.streamUrl == station.streamUrl
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (isSelected) CardHighlight else CardDark)
+                                        .clickable { playRadio(station) }
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AsyncImage(
+                                        model = station.favicon,
+                                        contentDescription = station.name,
+                                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF222230)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(station.name, color = if (isSelected) AccentCyan else Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val info = listOf(station.state, station.tags).filter { it.isNotBlank() }.joinToString(" • ")
+                                        Text(info, color = Color.Gray, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Text(
+                                        text = "AO VIVO",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (isSelected) LiveRed else Color(0xFF2A2A38))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ABA BIBLIOTECA
             bottomTab == BottomTab.LIBRARY -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                Column(modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Sua Biblioteca", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                         FilledTonalButton(
                             onClick = { showCreatePlaylistDialog = true },
@@ -566,135 +727,74 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                             Text("Nova Playlist")
                         }
                     }
-
                     Spacer(Modifier.height(12.dp))
-
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(LibraryFilter.entries) { tab ->
-                            FilterChip(
-                                selected = libraryFilter == tab,
-                                onClick = { libraryFilter = tab },
-                                label = { Text(tab.label) }
-                            )
+                            FilterChip(selected = libraryFilter == tab, onClick = { libraryFilter = tab }, label = { Text(tab.label) })
                         }
                     }
-
                     Spacer(Modifier.height(12.dp))
-
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         when (libraryFilter) {
                             LibraryFilter.PLAYLISTS -> {
-                                if (playlists.isEmpty()) {
-                                    item { Text("Nenhuma playlist criada ainda. Toque em 'Nova Playlist'.", color = Color.Gray) }
-                                } else {
-                                    items(playlists) { pl ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(CardDark)
-                                                .clickable { selectedPlaylist = pl }
-                                                .padding(14.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(50.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(Brush.linearGradient(listOf(AccentPurple, Color(0xFF311B92)))),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(Icons.Default.LibraryMusic, contentDescription = null, tint = Color.White)
-                                            }
-                                            Spacer(Modifier.width(12.dp))
-                                            Column(Modifier.weight(1f)) {
-                                                Text(pl.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                                Text("${pl.tracks.size} músicas", color = Color.Gray, fontSize = 12.sp)
-                                            }
-                                            IconButton(onClick = { deletePlaylist(pl) }) {
-                                                Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = Color.Gray)
-                                            }
+                                if (playlists.isEmpty()) item { Text("Nenhuma playlist criada ainda.", color = Color.Gray) }
+                                else items(playlists) { pl ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CardDark).clickable { selectedPlaylist = pl }.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.size(50.dp).clip(RoundedCornerShape(10.dp)).background(Brush.linearGradient(listOf(AccentPurple, Color(0xFF311B92)))),
+                                            contentAlignment = Alignment.Center
+                                        ) { Icon(Icons.Default.LibraryMusic, contentDescription = null, tint = Color.White) }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(pl.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                            Text("${pl.tracks.size} músicas", color = Color.Gray, fontSize = 12.sp)
                                         }
+                                        IconButton(onClick = { deletePlaylist(pl) }) { Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = Color.Gray) }
                                     }
                                 }
                             }
-
                             LibraryFilter.FAV_TRACKS -> {
-                                if (favTracks.isEmpty()) {
-                                    item { Text("Nenhuma música favorita ainda.", color = Color.Gray) }
-                                } else {
-                                    itemsIndexed(favTracks) { idx, track ->
-                                        TrackRow(
-                                            track = track,
-                                            isCurrent = track.url == currentTrack?.url,
-                                            isFavorite = true,
-                                            isDownloaded = downloads.any { it.url == track.url },
-                                            isDownloading = track.url in downloadingUrls,
-                                            onClick = { playFromQueue(favTracks, idx) },
-                                            onToggleFav = { toggleFavTrack(track) },
-                                            onDownload = { triggerDownload(track) },
-                                            onAddToPlaylist = { trackToAddToPlaylist = track }
-                                        )
-                                    }
+                                if (favTracks.isEmpty()) item { Text("Nenhuma música favorita ainda.", color = Color.Gray) }
+                                else itemsIndexed(favTracks) { idx, track ->
+                                    TrackRow(
+                                        track = track, isCurrent = track.url == currentTrack?.url && currentRadio == null,
+                                        isFavorite = true, isDownloaded = downloads.any { it.url == track.url }, isDownloading = track.url in downloadingUrls,
+                                        onClick = { playFromQueue(favTracks, idx) }, onToggleFav = { toggleFavTrack(track) },
+                                        onDownload = { triggerDownload(track) }, onAddToPlaylist = { trackToAddToPlaylist = track }
+                                    )
                                 }
                             }
-
                             LibraryFilter.FAV_ARTISTS -> {
-                                if (favArtists.isEmpty()) {
-                                    item { Text("Nenhum artista favoritado. Abra um artista e toque no coração.", color = Color.Gray) }
-                                } else {
-                                    items(favArtists) { artist ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(CardDark)
-                                                .clickable { openArtist(artist) }
-                                                .padding(10.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            AsyncImage(
-                                                model = artist.thumbnailUrl,
-                                                contentDescription = artist.name,
-                                                modifier = Modifier.size(52.dp).clip(CircleShape),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                            Spacer(Modifier.width(12.dp))
-                                            Text(artist.name, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                            IconButton(onClick = { toggleFavArtist(artist) }) {
-                                                Icon(Icons.Default.Favorite, contentDescription = "Remover", tint = Color(0xFFFF5252))
-                                            }
-                                        }
+                                if (favArtists.isEmpty()) item { Text("Nenhum artista favoritado.", color = Color.Gray) }
+                                else items(favArtists) { artist ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CardDark).clickable { openArtist(artist) }.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        AsyncImage(model = artist.thumbnailUrl, contentDescription = artist.name, modifier = Modifier.size(52.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(artist.name, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                        IconButton(onClick = { toggleFavArtist(artist) }) { Icon(Icons.Default.Favorite, contentDescription = "Remover", tint = Color(0xFFFF5252)) }
                                     }
                                 }
                             }
-
                             LibraryFilter.OFFLINE -> {
-                                if (downloads.isEmpty()) {
-                                    item { Text("Nenhuma música baixada ainda. Toque no ícone de download em qualquer música.", color = Color.Gray) }
-                                } else {
+                                if (downloads.isEmpty()) item { Text("Nenhuma música baixada ainda.", color = Color.Gray) }
+                                else {
                                     item {
-                                        Button(
-                                            onClick = { playFromQueue(downloads, 0) },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            colors = ButtonDefaults.buttonColors(containerColor = AccentPurple)
-                                        ) {
-                                            Icon(Icons.Default.PlayArrow, contentDescription = null)
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Tocar todas offline (${downloads.size})")
+                                        Button(onClick = { playFromQueue(downloads, 0) }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = AccentPurple)) {
+                                            Icon(Icons.Default.PlayArrow, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Tocar todas offline (${downloads.size})")
                                         }
                                     }
                                     itemsIndexed(downloads) { idx, track ->
                                         TrackRow(
-                                            track = track,
-                                            isCurrent = track.url == currentTrack?.url,
-                                            isFavorite = favTracks.any { it.url == track.url },
-                                            isDownloaded = true,
-                                            isDownloading = false,
-                                            onClick = { playFromQueue(downloads, idx) },
-                                            onToggleFav = { toggleFavTrack(track) },
-                                            onDownload = { triggerDownload(track) },
-                                            onAddToPlaylist = { trackToAddToPlaylist = track }
+                                            track = track, isCurrent = track.url == currentTrack?.url && currentRadio == null,
+                                            isFavorite = favTracks.any { it.url == track.url }, isDownloaded = true, isDownloading = false,
+                                            onClick = { playFromQueue(downloads, idx) }, onToggleFav = { toggleFavTrack(track) },
+                                            onDownload = { triggerDownload(track) }, onAddToPlaylist = { trackToAddToPlaylist = track }
                                         )
                                     }
                                 }
@@ -704,128 +804,71 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                 }
             }
 
+            // ABA NOVIDADES / BUSCA
             else -> {
-                // Aba Novidades / Busca
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                Column(modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column {
                             Text("App Música", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
                             Text("v${BuildConfig.VERSION_NAME}", color = AccentPurple, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                         if (!isShowingSearch) {
                             IconButton(onClick = {
-                                scope.launch {
-                                    isLoadingHome = true
-                                    homeFeed = YouTubeService.loadHomeFeed()
-                                    isLoadingHome = false
-                                }
-                            }) {
-                                Icon(Icons.Default.Refresh, contentDescription = "Atualizar", tint = Color.Gray)
-                            }
+                                scope.launch { isLoadingHome = true; homeFeed = YouTubeService.loadHomeFeed(); isLoadingHome = false }
+                            }) { Icon(Icons.Default.Refresh, contentDescription = "Atualizar", tint = Color.Gray) }
                         }
                     }
-
                     Spacer(Modifier.height(10.dp))
-
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = query,
-                            onValueChange = {
-                                query = it
-                                if (it.isBlank()) activeSearchQuery = ""
-                            },
+                            onValueChange = { query = it; if (it.isBlank()) activeSearchQuery = "" },
                             placeholder = { Text("Buscar músicas, álbuns ou bandas...", fontSize = 14.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(24.dp),
                             trailingIcon = {
                                 if (query.isNotEmpty()) {
-                                    IconButton(onClick = {
-                                        query = ""
-                                        activeSearchQuery = ""
-                                    }) { Icon(Icons.Default.Close, contentDescription = "Limpar") }
+                                    IconButton(onClick = { query = ""; activeSearchQuery = "" }) { Icon(Icons.Default.Close, contentDescription = "Limpar") }
                                 }
                             },
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(8.dp))
-                        FilledIconButton(
-                            onClick = { runSearch(query) },
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = AccentPurple)
-                        ) {
+                        FilledIconButton(onClick = { runSearch(query) }, colors = IconButtonDefaults.filledIconButtonColors(containerColor = AccentPurple)) {
                             Icon(Icons.Default.Search, contentDescription = "Buscar", tint = Color.White)
                         }
                     }
-
                     Spacer(Modifier.height(10.dp))
-
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(HomeFilter.entries) { tab ->
-                            FilterChip(
-                                selected = homeFilter == tab,
-                                onClick = { homeFilter = tab },
-                                label = { Text(tab.label) }
-                            )
+                            FilterChip(selected = homeFilter == tab, onClick = { homeFilter = tab }, label = { Text(tab.label) })
                         }
                     }
-
-                    errorMsg?.let {
-                        Spacer(Modifier.height(6.dp))
-                        Text(it, color = Color(0xFFFF6B6B), fontSize = 13.sp)
-                    }
-
+                    errorMsg?.let { Spacer(Modifier.height(6.dp)); Text(it, color = Color(0xFFFF6B6B), fontSize = 13.sp) }
                     Spacer(Modifier.height(10.dp))
-
                     val loading = if (isShowingSearch) isSearching else isLoadingHome
                     if (loading) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = AccentPurple)
-                        }
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentPurple) }
                     } else {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             if ((homeFilter == HomeFilter.ALL || homeFilter == HomeFilter.ALBUMS) && displayAlbums.isNotEmpty()) {
                                 item {
-                                    Text(
-                                        if (isShowingSearch) "Álbuns" else "Novos Álbuns",
-                                        color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold
-                                    )
+                                    Text(if (isShowingSearch) "Álbuns" else "Novos Álbuns", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                                     Spacer(Modifier.height(8.dp))
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        items(displayAlbums) { album ->
-                                            AlbumCard(album = album, showNewBadge = !isShowingSearch, onClick = { openAlbum(album) })
-                                        }
+                                        items(displayAlbums) { album -> AlbumCard(album = album, showNewBadge = !isShowingSearch, onClick = { openAlbum(album) }) }
                                     }
                                     Spacer(Modifier.height(8.dp))
                                 }
                             }
-
                             if ((homeFilter == HomeFilter.ALL || homeFilter == HomeFilter.ARTISTS) && displayArtists.isNotEmpty()) {
                                 item {
-                                    Text(
-                                        if (isShowingSearch) "Bandas e Artistas" else "Sugestões de Bandas",
-                                        color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold
-                                    )
+                                    Text(if (isShowingSearch) "Bandas e Artistas" else "Sugestões de Bandas", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                                     Spacer(Modifier.height(10.dp))
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                         items(displayArtists) { artist ->
-                                            Column(
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                modifier = Modifier.width(88.dp).clickable { openArtist(artist) }
-                                            ) {
-                                                AsyncImage(
-                                                    model = artist.thumbnailUrl,
-                                                    contentDescription = artist.name,
-                                                    modifier = Modifier.size(80.dp).clip(CircleShape).background(CardDark),
-                                                    contentScale = ContentScale.Crop
-                                                )
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(88.dp).clickable { openArtist(artist) }) {
+                                                AsyncImage(model = artist.thumbnailUrl, contentDescription = artist.name, modifier = Modifier.size(80.dp).clip(CircleShape).background(CardDark), contentScale = ContentScale.Crop)
                                                 Spacer(Modifier.height(6.dp))
                                                 Text(artist.name, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
@@ -834,25 +877,15 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                                     Spacer(Modifier.height(8.dp))
                                 }
                             }
-
                             if ((homeFilter == HomeFilter.ALL || homeFilter == HomeFilter.SONGS) && displaySongs.isNotEmpty()) {
-                                item {
-                                    Text(
-                                        if (isShowingSearch) "Músicas" else "Novidades & Em Alta",
-                                        color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold
-                                    )
-                                }
+                                item { Text(if (isShowingSearch) "Músicas" else "Novidades & Em Alta", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
                                 itemsIndexed(displaySongs) { idx, track ->
                                     TrackRow(
-                                        track = track,
-                                        isCurrent = track.url == currentTrack?.url,
-                                        isFavorite = favTracks.any { it.url == track.url },
-                                        isDownloaded = downloads.any { it.url == track.url },
+                                        track = track, isCurrent = track.url == currentTrack?.url && currentRadio == null,
+                                        isFavorite = favTracks.any { it.url == track.url }, isDownloaded = downloads.any { it.url == track.url },
                                         isDownloading = track.url in downloadingUrls,
-                                        onClick = { playFromQueue(displaySongs, idx) },
-                                        onToggleFav = { toggleFavTrack(track) },
-                                        onDownload = { triggerDownload(track) },
-                                        onAddToPlaylist = { trackToAddToPlaylist = track }
+                                        onClick = { playFromQueue(displaySongs, idx) }, onToggleFav = { toggleFavTrack(track) },
+                                        onDownload = { triggerDownload(track) }, onAddToPlaylist = { trackToAddToPlaylist = track }
                                     )
                                 }
                             }
@@ -863,36 +896,85 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         }
     }
 
-    // Player Expandido com Barra de Progresso Real
-    if (showExpandedPlayer && currentTrack != null) {
+    // Player Expandido (com Alternador Áudio / Videoclipe e Velocidade de Podcast)
+    if (showExpandedPlayer && currentTrack != null && currentRadio == null) {
         ModalBottomSheet(
-            onDismissRequest = { showExpandedPlayer = false },
+            onDismissRequest = {
+                showExpandedPlayer = false
+                if (isVideoMode) playFromQueue(queue, currentIndex, forceVideo = false, resumePosMs = currentPosMs)
+            },
             containerColor = Color(0xFF12121C)
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                AsyncImage(
-                    model = currentTrack.thumbnailUrl,
-                    contentDescription = null,
-                    modifier = Modifier.size(210.dp).clip(RoundedCornerShape(18.dp)),
-                    contentScale = ContentScale.Crop
-                )
-                Spacer(Modifier.height(14.dp))
-                Text(currentTrack.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(currentTrack.artist, color = Color.Gray, fontSize = 14.sp, maxLines = 1)
+                // Alternador [ Áudio | Videoclipe ]
+                Row(
+                    modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(CardDark).padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = !isVideoMode,
+                        onClick = { if (isVideoMode) playFromQueue(queue, currentIndex, forceVideo = false, resumePosMs = currentPosMs) },
+                        label = { Text("Áudio") },
+                        leadingIcon = { Icon(Icons.Default.MusicNote, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    )
+                    FilterChip(
+                        selected = isVideoMode,
+                        onClick = { if (!isVideoMode) playFromQueue(queue, currentIndex, forceVideo = true, resumePosMs = currentPosMs) },
+                        label = { Text("Videoclipe") },
+                        leadingIcon = { Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    )
+                }
 
                 Spacer(Modifier.height(12.dp))
 
-                // Slider de Progresso
+                if (isVideoMode && player != null) {
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                this.player = player
+                                useController = false
+                            }
+                        },
+                        update = { view -> view.player = player },
+                        modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black)
+                    )
+                } else {
+                    AsyncImage(
+                        model = currentTrack.thumbnailUrl,
+                        contentDescription = null,
+                        modifier = Modifier.size(200.dp).clip(RoundedCornerShape(18.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Text(currentTrack.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(currentTrack.artist, color = Color.Gray, fontSize = 14.sp, maxLines = 1)
+
+                if (currentTrack.isPodcast) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(1f, 1.25f, 1.5f, 2f).forEach { spd ->
+                            FilterChip(
+                                selected = playbackSpeed == spd,
+                                onClick = {
+                                    playbackSpeed = spd
+                                    player?.setPlaybackSpeed(spd)
+                                },
+                                label = { Text("${spd}x", fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
                 val maxDur = durationMs.coerceAtLeast(1L)
                 Slider(
                     value = currentPosMs.toFloat().coerceIn(0f, maxDur.toFloat()),
-                    onValueChange = { newPos ->
-                        currentPosMs = newPos.toLong()
-                        player?.seekTo(newPos.toLong())
-                    },
+                    onValueChange = { newPos -> currentPosMs = newPos.toLong(); player?.seekTo(newPos.toLong()) },
                     valueRange = 0f..maxDur.toFloat(),
                     colors = SliderDefaults.colors(thumbColor = AccentPurple, activeTrackColor = AccentPurple)
                 )
@@ -901,8 +983,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                     Text(formatDuration(maxDur / 1000), color = Color.Gray, fontSize = 11.sp)
                 }
 
-                Spacer(Modifier.height(8.dp))
-
+                Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                     IconButton(onClick = { toggleFavTrack(currentTrack) }) {
                         val isFav = favTracks.any { it.url == currentTrack.url }
@@ -927,19 +1008,13 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
                 Text("Fila (${queue.size})", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Start))
                 Spacer(Modifier.height(6.dp))
-
-                LazyColumn(modifier = Modifier.heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyColumn(modifier = Modifier.heightIn(max = 150.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     itemsIndexed(queue) { idx, item ->
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (idx == currentIndex) CardHighlight else Color.Transparent)
-                                .clickable { playFromQueue(queue, idx) }
-                                .padding(8.dp),
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (idx == currentIndex) CardHighlight else Color.Transparent).clickable { playFromQueue(queue, idx) }.padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("${idx + 1}.", color = Color.Gray, modifier = Modifier.width(26.dp), fontSize = 13.sp)
@@ -955,108 +1030,56 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         }
     }
 
-    // Diálogo: Criar Nova Playlist
+    // Diálogos (Criar Playlist / Adicionar à Playlist / Auto-Update)
     if (showCreatePlaylistDialog) {
         AlertDialog(
             onDismissRequest = { showCreatePlaylistDialog = false },
             title = { Text("Nova Playlist") },
-            text = {
-                OutlinedTextField(
-                    value = newPlaylistName,
-                    onValueChange = { newPlaylistName = it },
-                    placeholder = { Text("Ex: Treino, Viagem, Rock...") },
-                    singleLine = true
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    createPlaylist(newPlaylistName)
-                    newPlaylistName = ""
-                    showCreatePlaylistDialog = false
-                }) { Text("Criar") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreatePlaylistDialog = false }) { Text("Cancelar") }
-            }
+            text = { OutlinedTextField(value = newPlaylistName, onValueChange = { newPlaylistName = it }, placeholder = { Text("Ex: Treino, Viagem...") }, singleLine = true) },
+            confirmButton = { Button(onClick = { createPlaylist(newPlaylistName); newPlaylistName = ""; showCreatePlaylistDialog = false }) { Text("Criar") } },
+            dismissButton = { TextButton(onClick = { showCreatePlaylistDialog = false }) { Text("Cancelar") } }
         )
     }
 
-    // Diálogo: Adicionar Música à Playlist
     trackToAddToPlaylist?.let { track ->
         AlertDialog(
             onDismissRequest = { trackToAddToPlaylist = null },
             title = { Text("Adicionar à Playlist") },
             text = {
-                if (playlists.isEmpty()) {
-                    Text("Você ainda não tem playlists. Crie uma na aba Biblioteca.")
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        playlists.forEach { pl ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(CardDark)
-                                    .clickable {
-                                        addTrackToPlaylist(pl, track)
-                                        trackToAddToPlaylist = null
-                                    }
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.LibraryMusic, contentDescription = null, tint = AccentPurple)
-                                Spacer(Modifier.width(10.dp))
-                                Text(pl.name, color = Color.White, fontWeight = FontWeight.Medium)
-                            }
+                if (playlists.isEmpty()) Text("Você ainda não tem playlists. Crie uma na aba Biblioteca.")
+                else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    playlists.forEach { pl ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(CardDark).clickable { addTrackToPlaylist(pl, track); trackToAddToPlaylist = null }.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.LibraryMusic, contentDescription = null, tint = AccentPurple)
+                            Spacer(Modifier.width(10.dp))
+                            Text(pl.name, color = Color.White, fontWeight = FontWeight.Medium)
                         }
                     }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    trackToAddToPlaylist = null
-                    showCreatePlaylistDialog = true
-                }) { Text("+ Nova Playlist") }
-            },
-            dismissButton = {
-                TextButton(onClick = { trackToAddToPlaylist = null }) { Text("Fechar") }
-            }
+            confirmButton = { TextButton(onClick = { trackToAddToPlaylist = null; showCreatePlaylistDialog = true }) { Text("+ Nova Playlist") } },
+            dismissButton = { TextButton(onClick = { trackToAddToPlaylist = null }) { Text("Fechar") } }
         )
     }
 
-    // Diálogo: Auto-Update
     updateInfo?.let { info ->
         AlertDialog(
             onDismissRequest = { if (!isDownloadingUpdate) updateInfo = null },
             title = { Text("Atualização disponível (${info.tagName})") },
             text = {
-                if (isDownloadingUpdate) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text("Baixando nova versão...")
-                    }
-                } else {
-                    Text("Uma nova versão do App Música está pronta para instalar.")
-                }
+                if (isDownloadingUpdate) Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp)); Spacer(Modifier.width(12.dp)); Text("Baixando nova versão...")
+                } else Text("Uma nova versão do App Música está pronta para instalar.")
             },
             confirmButton = {
-                if (!isDownloadingUpdate) {
-                    Button(onClick = {
-                        scope.launch {
-                            isDownloadingUpdate = true
-                            UpdateManager.downloadAndInstall(context, info.apkUrl)
-                            isDownloadingUpdate = false
-                            updateInfo = null
-                        }
-                    }) { Text("Atualizar agora") }
-                }
+                if (!isDownloadingUpdate) Button(onClick = {
+                    scope.launch { isDownloadingUpdate = true; UpdateManager.downloadAndInstall(context, info.apkUrl); isDownloadingUpdate = false; updateInfo = null }
+                }) { Text("Atualizar agora") }
             },
-            dismissButton = {
-                if (!isDownloadingUpdate) {
-                    TextButton(onClick = { updateInfo = null }) { Text("Depois") }
-                }
-            }
+            dismissButton = { if (!isDownloadingUpdate) TextButton(onClick = { updateInfo = null }) { Text("Depois") } }
         )
     }
 }
@@ -1065,24 +1088,11 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
 private fun AlbumCard(album: Album, showNewBadge: Boolean, onClick: () -> Unit) {
     Column(modifier = Modifier.width(136.dp).clickable { onClick() }) {
         Box {
-            AsyncImage(
-                model = album.thumbnailUrl,
-                contentDescription = album.title,
-                modifier = Modifier.size(136.dp).clip(RoundedCornerShape(14.dp)).background(CardDark),
-                contentScale = ContentScale.Crop
-            )
+            AsyncImage(model = album.thumbnailUrl, contentDescription = album.title, modifier = Modifier.size(136.dp).clip(RoundedCornerShape(14.dp)).background(CardDark), contentScale = ContentScale.Crop)
             if (showNewBadge) {
                 Text(
-                    text = "NOVO",
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(AccentPurple)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                    text = "NOVO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(AccentPurple).padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
         }
@@ -1094,37 +1104,18 @@ private fun AlbumCard(album: Album, showNewBadge: Boolean, onClick: () -> Unit) 
 
 @Composable
 private fun ArtistDetailScreen(
-    modifier: Modifier,
-    artist: Artist,
-    isFavorite: Boolean,
-    albums: List<Album>,
-    tracks: List<Track>,
-    isLoading: Boolean,
-    favTracks: List<Track>,
-    downloads: List<Track>,
-    downloadingUrls: Set<String>,
-    currentTrackUrl: String?,
-    onBack: () -> Unit,
-    onToggleFavArtist: () -> Unit,
-    onPlayAll: () -> Unit,
-    onAlbumClick: (Album) -> Unit,
-    onTrackClick: (Int) -> Unit,
-    onToggleFavTrack: (Track) -> Unit,
-    onDownload: (Track) -> Unit,
-    onAddToPlaylist: (Track) -> Unit
+    modifier: Modifier, artist: Artist, isFavorite: Boolean, albums: List<Album>, tracks: List<Track>, isLoading: Boolean,
+    favTracks: List<Track>, downloads: List<Track>, downloadingUrls: Set<String>, currentTrackUrl: String?,
+    onBack: () -> Unit, onToggleFavArtist: () -> Unit, onPlayAll: () -> Unit, onAlbumClick: (Album) -> Unit,
+    onTrackClick: (Int) -> Unit, onToggleFavTrack: (Track) -> Unit, onDownload: (Track) -> Unit, onAddToPlaylist: (Track) -> Unit
 ) {
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = Color.White) }
             IconButton(onClick = onToggleFavArtist) {
-                Icon(
-                    if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    contentDescription = "Favoritar artista",
-                    tint = if (isFavorite) Color(0xFFFF5252) else Color.White
-                )
+                Icon(if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, contentDescription = "Favoritar", tint = if (isFavorite) Color(0xFFFF5252) else Color.White)
             }
         }
-
         Row(verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(model = artist.thumbnailUrl, contentDescription = artist.name, modifier = Modifier.size(92.dp).clip(CircleShape), contentScale = ContentScale.Crop)
             Spacer(Modifier.width(14.dp))
@@ -1132,44 +1123,29 @@ private fun ArtistDetailScreen(
                 Text(artist.name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
                 Button(onClick = onPlayAll, enabled = tracks.isNotEmpty(), colors = ButtonDefaults.buttonColors(containerColor = AccentPurple)) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text("Tocar principais")
+                    Icon(Icons.Default.PlayArrow, contentDescription = null); Spacer(Modifier.width(4.dp)); Text("Tocar principais")
                 }
             }
         }
-
         Spacer(Modifier.height(14.dp))
-
-        if (isLoading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentPurple) }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (albums.isNotEmpty()) {
-                    item {
-                        Text("Álbuns", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(8.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(albums) { album -> AlbumCard(album = album, showNewBadge = false, onClick = { onAlbumClick(album) }) }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                    }
+        if (isLoading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentPurple) }
+        else LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (albums.isNotEmpty()) {
+                item {
+                    Text("Álbuns", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(albums) { album -> AlbumCard(album = album, showNewBadge = false, onClick = { onAlbumClick(album) }) } }
+                    Spacer(Modifier.height(8.dp))
                 }
-                if (tracks.isNotEmpty()) {
-                    item { Text("Músicas", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
-                    itemsIndexed(tracks) { idx, track ->
-                        TrackRow(
-                            track = track,
-                            isCurrent = track.url == currentTrackUrl,
-                            isFavorite = favTracks.any { it.url == track.url },
-                            isDownloaded = downloads.any { it.url == track.url },
-                            isDownloading = track.url in downloadingUrls,
-                            onClick = { onTrackClick(idx) },
-                            onToggleFav = { onToggleFavTrack(track) },
-                            onDownload = { onDownload(track) },
-                            onAddToPlaylist = { onAddToPlaylist(track) }
-                        )
-                    }
+            }
+            if (tracks.isNotEmpty()) {
+                item { Text("Músicas", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+                itemsIndexed(tracks) { idx, track ->
+                    TrackRow(
+                        track = track, isCurrent = track.url == currentTrackUrl, isFavorite = favTracks.any { it.url == track.url },
+                        isDownloaded = downloads.any { it.url == track.url }, isDownloading = track.url in downloadingUrls,
+                        onClick = { onTrackClick(idx) }, onToggleFav = { onToggleFavTrack(track) }, onDownload = { onDownload(track) }, onAddToPlaylist = { onAddToPlaylist(track) }
+                    )
                 }
             }
         }
@@ -1178,21 +1154,10 @@ private fun ArtistDetailScreen(
 
 @Composable
 private fun AlbumDetailScreen(
-    modifier: Modifier,
-    album: Album,
-    tracks: List<Track>,
-    isLoading: Boolean,
-    favTracks: List<Track>,
-    downloads: List<Track>,
-    downloadingUrls: Set<String>,
-    currentTrackUrl: String?,
-    onBack: () -> Unit,
-    onPlayAll: () -> Unit,
-    onShuffle: () -> Unit,
-    onTrackClick: (Int) -> Unit,
-    onToggleFav: (Track) -> Unit,
-    onDownload: (Track) -> Unit,
-    onAddToPlaylist: (Track) -> Unit
+    modifier: Modifier, album: Album, tracks: List<Track>, isLoading: Boolean, favTracks: List<Track>,
+    downloads: List<Track>, downloadingUrls: Set<String>, currentTrackUrl: String?, onBack: () -> Unit,
+    onPlayAll: () -> Unit, onShuffle: () -> Unit, onTrackClick: (Int) -> Unit, onToggleFav: (Track) -> Unit,
+    onDownload: (Track) -> Unit, onAddToPlaylist: (Track) -> Unit
 ) {
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = Color.White) }
@@ -1208,35 +1173,21 @@ private fun AlbumDetailScreen(
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(onClick = onPlayAll, enabled = tracks.isNotEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = AccentPurple)) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                Spacer(Modifier.width(4.dp))
-                Text("Tocar tudo")
+                Icon(Icons.Default.PlayArrow, contentDescription = null); Spacer(Modifier.width(4.dp)); Text("Tocar tudo")
             }
             OutlinedButton(onClick = onShuffle, enabled = tracks.isNotEmpty(), modifier = Modifier.weight(1f)) {
-                Icon(Icons.Default.Shuffle, contentDescription = null)
-                Spacer(Modifier.width(4.dp))
-                Text("Aleatório")
+                Icon(Icons.Default.Shuffle, contentDescription = null); Spacer(Modifier.width(4.dp)); Text("Aleatório")
             }
         }
         Spacer(Modifier.height(12.dp))
-        if (isLoading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentPurple) }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(tracks) { idx, track ->
-                    TrackRow(
-                        track = track,
-                        trackNumber = idx + 1,
-                        isCurrent = track.url == currentTrackUrl,
-                        isFavorite = favTracks.any { it.url == track.url },
-                        isDownloaded = downloads.any { it.url == track.url },
-                        isDownloading = track.url in downloadingUrls,
-                        onClick = { onTrackClick(idx) },
-                        onToggleFav = { onToggleFav(track) },
-                        onDownload = { onDownload(track) },
-                        onAddToPlaylist = { onAddToPlaylist(track) }
-                    )
-                }
+        if (isLoading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentPurple) }
+        else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(tracks) { idx, track ->
+                TrackRow(
+                    track = track, trackNumber = idx + 1, isCurrent = track.url == currentTrackUrl, isFavorite = favTracks.any { it.url == track.url },
+                    isDownloaded = downloads.any { it.url == track.url }, isDownloading = track.url in downloadingUrls,
+                    onClick = { onTrackClick(idx) }, onToggleFav = { onToggleFav(track) }, onDownload = { onDownload(track) }, onAddToPlaylist = { onAddToPlaylist(track) }
+                )
             }
         }
     }
@@ -1244,61 +1195,36 @@ private fun AlbumDetailScreen(
 
 @Composable
 private fun PlaylistDetailScreen(
-    modifier: Modifier,
-    playlist: UserPlaylist,
-    favTracks: List<Track>,
-    downloads: List<Track>,
-    downloadingUrls: Set<String>,
-    currentTrackUrl: String?,
-    onBack: () -> Unit,
-    onPlayAll: () -> Unit,
-    onShuffle: () -> Unit,
-    onDeletePlaylist: () -> Unit,
-    onTrackClick: (Int) -> Unit,
-    onToggleFav: (Track) -> Unit,
-    onDownload: (Track) -> Unit,
-    onRemoveTrack: (Track) -> Unit
+    modifier: Modifier, playlist: UserPlaylist, favTracks: List<Track>, downloads: List<Track>, downloadingUrls: Set<String>,
+    currentTrackUrl: String?, onBack: () -> Unit, onPlayAll: () -> Unit, onShuffle: () -> Unit, onDeletePlaylist: () -> Unit,
+    onTrackClick: (Int) -> Unit, onToggleFav: (Track) -> Unit, onDownload: (Track) -> Unit, onRemoveTrack: (Track) -> Unit
 ) {
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = Color.White) }
-            IconButton(onClick = onDeletePlaylist) { Icon(Icons.Default.Delete, contentDescription = "Apagar playlist", tint = Color(0xFFFF6B6B)) }
+            IconButton(onClick = onDeletePlaylist) { Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = Color(0xFFFF6B6B)) }
         }
         Text(playlist.name, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text("${playlist.tracks.size} músicas", color = Color.Gray, fontSize = 13.sp)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(onClick = onPlayAll, enabled = playlist.tracks.isNotEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = AccentPurple)) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                Spacer(Modifier.width(4.dp))
-                Text("Tocar tudo")
+                Icon(Icons.Default.PlayArrow, contentDescription = null); Spacer(Modifier.width(4.dp)); Text("Tocar tudo")
             }
             OutlinedButton(onClick = onShuffle, enabled = playlist.tracks.isNotEmpty(), modifier = Modifier.weight(1f)) {
-                Icon(Icons.Default.Shuffle, contentDescription = null)
-                Spacer(Modifier.width(4.dp))
-                Text("Aleatório")
+                Icon(Icons.Default.Shuffle, contentDescription = null); Spacer(Modifier.width(4.dp)); Text("Aleatório")
             }
         }
         Spacer(Modifier.height(12.dp))
-        if (playlist.tracks.isEmpty()) {
-            Text("Playlist vazia. Toque no ícone '+' em qualquer música para adicionar aqui.", color = Color.Gray)
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(playlist.tracks) { idx, track ->
-                    TrackRow(
-                        track = track,
-                        trackNumber = idx + 1,
-                        isCurrent = track.url == currentTrackUrl,
-                        isFavorite = favTracks.any { it.url == track.url },
-                        isDownloaded = downloads.any { it.url == track.url },
-                        isDownloading = track.url in downloadingUrls,
-                        onClick = { onTrackClick(idx) },
-                        onToggleFav = { onToggleFav(track) },
-                        onDownload = { onDownload(track) },
-                        onAddToPlaylist = { onRemoveTrack(track) },
-                        isPlaylistRemoveMode = true
-                    )
-                }
+        if (playlist.tracks.isEmpty()) Text("Playlist vazia.", color = Color.Gray)
+        else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(playlist.tracks) { idx, track ->
+                TrackRow(
+                    track = track, trackNumber = idx + 1, isCurrent = track.url == currentTrackUrl, isFavorite = favTracks.any { it.url == track.url },
+                    isDownloaded = downloads.any { it.url == track.url }, isDownloading = track.url in downloadingUrls,
+                    onClick = { onTrackClick(idx) }, onToggleFav = { onToggleFav(track) }, onDownload = { onDownload(track) },
+                    onAddToPlaylist = { onRemoveTrack(track) }, isPlaylistRemoveMode = true
+                )
             }
         }
     }
@@ -1306,86 +1232,40 @@ private fun PlaylistDetailScreen(
 
 @Composable
 private fun TrackRow(
-    track: Track,
-    trackNumber: Int? = null,
-    isCurrent: Boolean,
-    isFavorite: Boolean,
-    isDownloaded: Boolean,
-    isDownloading: Boolean,
-    onClick: () -> Unit,
-    onToggleFav: () -> Unit,
-    onDownload: () -> Unit,
-    onAddToPlaylist: () -> Unit,
-    isPlaylistRemoveMode: Boolean = false
+    track: Track, trackNumber: Int? = null, isCurrent: Boolean, isFavorite: Boolean, isDownloaded: Boolean, isDownloading: Boolean,
+    extraSubtitle: String? = null, onClick: () -> Unit, onToggleFav: () -> Unit, onDownload: () -> Unit,
+    onAddToPlaylist: () -> Unit, isPlaylistRemoveMode: Boolean = false
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (isCurrent) CardHighlight else CardDark)
-            .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (isCurrent) CardHighlight else CardDark).clickable { onClick() }.padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (trackNumber != null) {
-            Text(
-                "$trackNumber",
-                color = if (isCurrent) AccentPurple else Color.Gray,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.width(26.dp)
-            )
+            Text("$trackNumber", color = if (isCurrent) AccentPurple else Color.Gray, fontWeight = FontWeight.Bold, modifier = Modifier.width(26.dp))
         } else {
-            AsyncImage(
-                model = track.thumbnailUrl,
-                contentDescription = null,
-                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)),
-                contentScale = ContentScale.Crop
-            )
+            AsyncImage(model = track.thumbnailUrl, contentDescription = null, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
             Spacer(Modifier.width(10.dp))
         }
-
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                track.title,
-                color = if (isCurrent) AccentCyan else Color.White,
-                fontWeight = FontWeight.Medium,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Text(track.title, color = if (isCurrent) AccentCyan else Color.White, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val sub = listOf(track.artist, if (track.duration > 0) formatDuration(track.duration) else "").filter { it.isNotBlank() }.joinToString(" • ")
             Text(sub, color = Color.Gray, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (extraSubtitle != null) {
+                Text(extraSubtitle, color = AccentPurple, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
-
         if (isDownloading) {
             CircularProgressIndicator(modifier = Modifier.size(20.dp).padding(2.dp), strokeWidth = 2.dp, color = AccentPurple)
         } else {
             IconButton(onClick = onDownload, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    imageVector = if (isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
-                    contentDescription = "Offline",
-                    tint = if (isDownloaded) OfflineGreen else Color.Gray,
-                    modifier = Modifier.size(19.dp)
-                )
+                Icon(if (isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download, contentDescription = "Offline", tint = if (isDownloaded) OfflineGreen else Color.Gray, modifier = Modifier.size(19.dp))
             }
         }
-
         IconButton(onClick = onAddToPlaylist, modifier = Modifier.size(34.dp)) {
-            Icon(
-                imageVector = if (isPlaylistRemoveMode) Icons.Default.Close else Icons.Default.PlaylistAdd,
-                contentDescription = "Playlist",
-                tint = Color.Gray,
-                modifier = Modifier.size(20.dp)
-            )
+            Icon(if (isPlaylistRemoveMode) Icons.Default.Close else Icons.Default.PlaylistAdd, contentDescription = "Playlist", tint = Color.Gray, modifier = Modifier.size(20.dp))
         }
-
         IconButton(onClick = onToggleFav, modifier = Modifier.size(34.dp)) {
-            Icon(
-                imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                contentDescription = "Favoritar",
-                tint = if (isFavorite) Color(0xFFFF5252) else Color.Gray,
-                modifier = Modifier.size(19.dp)
-            )
+            Icon(if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, contentDescription = "Favoritar", tint = if (isFavorite) Color(0xFFFF5252) else Color.Gray, modifier = Modifier.size(19.dp))
         }
     }
 }
