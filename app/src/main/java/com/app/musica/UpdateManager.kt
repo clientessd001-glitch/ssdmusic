@@ -18,7 +18,7 @@ data class UpdateInfo(
 
 object UpdateManager {
     // TROQUE AQUI PELO SEU USUÁRIO E REPOSITÓRIO
-    private const val GITHUB_REPO = "SEU_USUARIO/SEU_REPOSITORIO"
+    private const val GITHUB_REPO = "clientessd001-glitch/ssdmusic"
     private val client = OkHttpClient()
 
     suspend fun checkForUpdate(): UpdateInfo? = withContext(Dispatchers.IO) {
