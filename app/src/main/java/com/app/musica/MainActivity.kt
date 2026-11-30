@@ -9,6 +9,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -16,6 +19,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -26,9 +32,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,8 +67,12 @@ private val LiveRed = Color(0xFFFF3D57)
 class MainActivity : ComponentActivity() {
     private var controller: MediaController? = null
 
+    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = android.graphics.Color.parseColor("#1A1133")
+        window.navigationBarColor = android.graphics.Color.parseColor("#0E0E16")
+
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -113,6 +126,20 @@ private fun formatDuration(seconds: Long): String {
 }
 
 @Composable
+private fun rememberFastFlingBehavior(multiplier: Float = 1.6f): FlingBehavior {
+    val defaultFling = ScrollableDefaults.flingBehavior()
+    return remember(defaultFling, multiplier) {
+        object : FlingBehavior {
+            override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                return with(defaultFling) {
+                    performFling(initialVelocity * multiplier)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PrototypeSearchBar(
     value: String,
     onValueChange: (String) -> Unit,
@@ -123,44 +150,45 @@ private fun PrototypeSearchBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
+            .height(44.dp)
+            .clip(RoundedCornerShape(22.dp))
             .background(Color(0xFF181826))
-            .border(1.dp, BorderGlass, RoundedCornerShape(28.dp))
-            .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+            .border(1.dp, BorderGlass, RoundedCornerShape(22.dp))
+            .padding(start = 14.dp, end = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TextField(
-            value = value,
-            onValueChange = onValueChange,
-            placeholder = { Text(placeholder, color = Color(0xFF8A8A9E), fontSize = 14.sp) },
-            singleLine = true,
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                cursorColor = AccentCyan
-            ),
-            trailingIcon = {
-                if (value.isNotEmpty()) {
-                    IconButton(onClick = onClear) {
-                        Icon(Icons.Default.Close, contentDescription = "Limpar", tint = Color.Gray)
-                    }
-                }
-            },
-            modifier = Modifier.weight(1f)
-        )
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (value.isEmpty()) {
+                Text(placeholder, color = Color(0xFF8A8A9E), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                cursorBrush = SolidColor(AccentCyan),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        if (value.isNotEmpty()) {
+            IconButton(onClick = onClear, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "Limpar", tint = Color.Gray, modifier = Modifier.size(16.dp))
+            }
+        }
         Box(
             modifier = Modifier
-                .size(42.dp)
+                .size(34.dp)
                 .clip(CircleShape)
                 .background(Brush.linearGradient(listOf(AccentPurple, Color(0xFF536DFE))))
                 .clickable { onSearch() },
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Default.Search, contentDescription = "Buscar", tint = Color.White, modifier = Modifier.size(20.dp))
+            Icon(Icons.Default.Search, contentDescription = "Buscar", tint = Color.White, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -192,6 +220,7 @@ private fun PillChip(label: String, selected: Boolean, onClick: () -> Unit) {
 fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val fastFling = rememberFastFlingBehavior(1.6f)
 
     var player by remember { mutableStateOf<MediaController?>(null) }
     var bottomTab by remember { mutableStateOf(BottomTab.HOME) }
@@ -613,7 +642,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                     AlbumDetailScreen(
                         album = selectedAlbum!!, tracks = albumTracks, isLoading = isLoadingAlbum,
                         favTracks = favTracks, downloads = downloads, downloadingUrls = downloadingUrls,
-                        currentTrackUrl = currentTrack?.url, onBack = { selectedAlbum = null },
+                        currentTrackUrl = currentTrack?.url, flingBehavior = fastFling, onBack = { selectedAlbum = null },
                         onPlayAll = { playFromQueue(albumTracks, 0) }, onShuffle = { playFromQueue(albumTracks.shuffled(), 0) },
                         onTrackClick = { idx -> playFromQueue(albumTracks, idx) }, onToggleFav = ::toggleFavTrack,
                         onDownload = ::triggerDownload, onAddToPlaylist = { trackToAddToPlaylist = it }
@@ -625,7 +654,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                     ArtistDetailScreen(
                         artist = selectedArtist!!, isFavorite = isFavArtist, albums = artistAlbums, tracks = artistTracks,
                         isLoading = isLoadingArtist, favTracks = favTracks, downloads = downloads, downloadingUrls = downloadingUrls,
-                        currentTrackUrl = currentTrack?.url, onBack = { selectedArtist = null },
+                        currentTrackUrl = currentTrack?.url, flingBehavior = fastFling, onBack = { selectedArtist = null },
                         onToggleFavArtist = { toggleFavArtist(selectedArtist!!) }, onPlayAll = { playFromQueue(artistTracks, 0) },
                         onAlbumClick = { openAlbum(it) }, onTrackClick = { idx -> playFromQueue(artistTracks, idx) },
                         onToggleFavTrack = ::toggleFavTrack, onDownload = ::triggerDownload, onAddToPlaylist = { trackToAddToPlaylist = it }
@@ -635,7 +664,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                 selectedPlaylist != null -> {
                     PlaylistDetailScreen(
                         playlist = selectedPlaylist!!, favTracks = favTracks, downloads = downloads, downloadingUrls = downloadingUrls,
-                        currentTrackUrl = currentTrack?.url, onBack = { selectedPlaylist = null },
+                        currentTrackUrl = currentTrack?.url, flingBehavior = fastFling, onBack = { selectedPlaylist = null },
                         onPlayAll = { playFromQueue(selectedPlaylist!!.tracks, 0) }, onShuffle = { playFromQueue(selectedPlaylist!!.tracks.shuffled(), 0) },
                         onDeletePlaylist = { deletePlaylist(selectedPlaylist!!) }, onTrackClick = { idx -> playFromQueue(selectedPlaylist!!.tracks, idx) },
                         onToggleFav = ::toggleFavTrack, onDownload = ::triggerDownload, onRemoveTrack = { removeTrackFromPlaylist(selectedPlaylist!!, it) }
@@ -665,7 +694,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                         if (isLoadingPodcasts) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentPurple) }
                         } else {
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            LazyColumn(flingBehavior = fastFling, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 itemsIndexed(podcasts) { idx, ep ->
                                     val savedPos = LibraryManager.getPodcastProgress(context, ep.url)
                                     TrackRow(
@@ -704,7 +733,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                         if (isLoadingRadios) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentPurple) }
                         } else {
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            LazyColumn(flingBehavior = fastFling, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(radios) { station ->
                                     val isSelected = currentRadio?.streamUrl == station.streamUrl
                                     Row(
@@ -760,7 +789,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                             }
                         }
                         Spacer(Modifier.height(14.dp))
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LazyColumn(flingBehavior = fastFling, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             when (libraryFilter) {
                                 LibraryFilter.PLAYLISTS -> {
                                     if (playlists.isEmpty()) item { Text("Nenhuma playlist criada ainda.", color = Color.Gray) }
@@ -880,7 +909,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                         if (loading) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentPurple) }
                         } else {
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            LazyColumn(flingBehavior = fastFling, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 // Banner de Destaque (só nas Novidades)
                                 if (!isShowingSearch && homeFilter == HomeFilter.ALL && displaySongs.isNotEmpty()) {
                                     item {
@@ -1060,7 +1089,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 Text("Fila (${queue.size})", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Start))
                 Spacer(Modifier.height(6.dp))
-                LazyColumn(modifier = Modifier.heightIn(max = 150.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyColumn(flingBehavior = fastFling, modifier = Modifier.heightIn(max = 150.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     itemsIndexed(queue) { idx, item ->
                         Row(
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (idx == currentIndex) CardHighlight else Color.Transparent).clickable { playFromQueue(queue, idx) }.padding(8.dp),
@@ -1158,8 +1187,9 @@ private fun AlbumCard(album: Album, showNewBadge: Boolean, onClick: () -> Unit) 
 private fun ArtistDetailScreen(
     artist: Artist, isFavorite: Boolean, albums: List<Album>, tracks: List<Track>, isLoading: Boolean,
     favTracks: List<Track>, downloads: List<Track>, downloadingUrls: Set<String>, currentTrackUrl: String?,
-    onBack: () -> Unit, onToggleFavArtist: () -> Unit, onPlayAll: () -> Unit, onAlbumClick: (Album) -> Unit,
-    onTrackClick: (Int) -> Unit, onToggleFavTrack: (Track) -> Unit, onDownload: (Track) -> Unit, onAddToPlaylist: (Track) -> Unit
+    flingBehavior: FlingBehavior, onBack: () -> Unit, onToggleFavArtist: () -> Unit, onPlayAll: () -> Unit,
+    onAlbumClick: (Album) -> Unit, onTrackClick: (Int) -> Unit, onToggleFavTrack: (Track) -> Unit,
+    onDownload: (Track) -> Unit, onAddToPlaylist: (Track) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1181,7 +1211,7 @@ private fun ArtistDetailScreen(
         }
         Spacer(Modifier.height(14.dp))
         if (isLoading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentPurple) }
-        else LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        else LazyColumn(flingBehavior = flingBehavior, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (albums.isNotEmpty()) {
                 item {
                     Text("Álbuns", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -1207,9 +1237,9 @@ private fun ArtistDetailScreen(
 @Composable
 private fun AlbumDetailScreen(
     album: Album, tracks: List<Track>, isLoading: Boolean, favTracks: List<Track>,
-    downloads: List<Track>, downloadingUrls: Set<String>, currentTrackUrl: String?, onBack: () -> Unit,
-    onPlayAll: () -> Unit, onShuffle: () -> Unit, onTrackClick: (Int) -> Unit, onToggleFav: (Track) -> Unit,
-    onDownload: (Track) -> Unit, onAddToPlaylist: (Track) -> Unit
+    downloads: List<Track>, downloadingUrls: Set<String>, currentTrackUrl: String?, flingBehavior: FlingBehavior,
+    onBack: () -> Unit, onPlayAll: () -> Unit, onShuffle: () -> Unit, onTrackClick: (Int) -> Unit,
+    onToggleFav: (Track) -> Unit, onDownload: (Track) -> Unit, onAddToPlaylist: (Track) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = Color.White) }
@@ -1233,7 +1263,7 @@ private fun AlbumDetailScreen(
         }
         Spacer(Modifier.height(12.dp))
         if (isLoading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentPurple) }
-        else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        else LazyColumn(flingBehavior = flingBehavior, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(tracks) { idx, track ->
                 TrackRow(
                     track = track, trackNumber = idx + 1, isCurrent = track.url == currentTrackUrl, isFavorite = favTracks.any { it.url == track.url },
@@ -1248,8 +1278,9 @@ private fun AlbumDetailScreen(
 @Composable
 private fun PlaylistDetailScreen(
     playlist: UserPlaylist, favTracks: List<Track>, downloads: List<Track>, downloadingUrls: Set<String>,
-    currentTrackUrl: String?, onBack: () -> Unit, onPlayAll: () -> Unit, onShuffle: () -> Unit, onDeletePlaylist: () -> Unit,
-    onTrackClick: (Int) -> Unit, onToggleFav: (Track) -> Unit, onDownload: (Track) -> Unit, onRemoveTrack: (Track) -> Unit
+    currentTrackUrl: String?, flingBehavior: FlingBehavior, onBack: () -> Unit, onPlayAll: () -> Unit,
+    onShuffle: () -> Unit, onDeletePlaylist: () -> Unit, onTrackClick: (Int) -> Unit,
+    onToggleFav: (Track) -> Unit, onDownload: (Track) -> Unit, onRemoveTrack: (Track) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1269,7 +1300,7 @@ private fun PlaylistDetailScreen(
         }
         Spacer(Modifier.height(12.dp))
         if (playlist.tracks.isEmpty()) Text("Playlist vazia.", color = Color.Gray)
-        else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        else LazyColumn(flingBehavior = flingBehavior, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(playlist.tracks) { idx, track ->
                 TrackRow(
                     track = track, trackNumber = idx + 1, isCurrent = track.url == currentTrackUrl, isFavorite = favTracks.any { it.url == track.url },
