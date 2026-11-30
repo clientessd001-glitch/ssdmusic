@@ -31,6 +31,7 @@ object LibraryManager {
         put("url", t.url)
         put("thumbnailUrl", t.thumbnailUrl)
         put("duration", t.duration)
+        put("isPodcast", t.isPodcast)
     }
 
     private fun jsonToTrack(o: JSONObject) = Track(
@@ -38,7 +39,8 @@ object LibraryManager {
         artist = o.optString("artist"),
         url = o.optString("url"),
         thumbnailUrl = o.optString("thumbnailUrl"),
-        duration = o.optLong("duration", 0L)
+        duration = o.optLong("duration", 0L),
+        isPodcast = o.optBoolean("isPodcast", false)
     )
 
     // --- Músicas Favoritas ---
@@ -159,5 +161,18 @@ object LibraryManager {
         val updated = loadDownloadedTracks(context).filterNot { it.url == track.url }
         saveDownloadedTracks(context, updated)
         return updated
+    }
+
+    // --- Progresso de Podcasts ---
+    fun savePodcastProgress(context: Context, videoUrl: String, positionMs: Long) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putLong("pod_pos_$videoUrl", positionMs)
+            .apply()
+    }
+
+    fun getPodcastProgress(context: Context, videoUrl: String): Long {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getLong("pod_pos_$videoUrl", 0L)
     }
 }
