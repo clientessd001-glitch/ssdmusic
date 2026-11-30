@@ -11,8 +11,8 @@ android {
         applicationId = "com.app.musica"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.1"
+        versionCode = 2
+        versionName = "1.0.2"
     }
 
     signingConfigs {
@@ -72,7 +72,7 @@ dependencies {
     implementation("androidx.media3:media3-common:1.4.1")
 
     // Extrator do YouTube + Rede
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.24.2")
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 }
