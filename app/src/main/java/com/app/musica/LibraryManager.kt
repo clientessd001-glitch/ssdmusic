@@ -16,12 +16,19 @@ data class UserPlaylist(
     val tracks: List<Track>
 )
 
+data class UserProfile(
+    val name: String,
+    val genres: List<String>,
+    val bands: List<String>
+)
+
 object LibraryManager {
     private const val PREFS = "app_musica_library"
     private const val KEY_FAV_TRACKS = "fav_tracks"
     private const val KEY_FAV_ARTISTS = "fav_artists"
     private const val KEY_PLAYLISTS = "user_playlists"
     private const val KEY_DOWNLOADS = "downloaded_tracks"
+    private const val KEY_USER_PROFILE = "user_profile"
 
     private val client = OkHttpClient()
 
@@ -42,6 +49,34 @@ object LibraryManager {
         duration = o.optLong("duration", 0L),
         isPodcast = o.optBoolean("isPodcast", false)
     )
+
+    // --- Perfil e Gostos do Usuário ---
+    fun loadUserProfile(context: Context): UserProfile? {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_USER_PROFILE, null) ?: return null
+        return runCatching {
+            val o = JSONObject(raw)
+            val gArr = o.optJSONArray("genres") ?: JSONArray()
+            val bArr = o.optJSONArray("bands") ?: JSONArray()
+            UserProfile(
+                name = o.optString("name", ""),
+                genres = List(gArr.length()) { gArr.getString(it) },
+                bands = List(bArr.length()) { bArr.getString(it) }
+            )
+        }.getOrNull()
+    }
+
+    fun saveUserProfile(context: Context, profile: UserProfile) {
+        val obj = JSONObject().apply {
+            put("name", profile.name)
+            put("genres", JSONArray().apply { profile.genres.forEach { put(it) } })
+            put("bands", JSONArray().apply { profile.bands.forEach { put(it) } })
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_USER_PROFILE, obj.toString())
+            .apply()
+    }
 
     // --- Músicas Favoritas ---
     fun loadFavoriteTracks(context: Context): List<Track> {
