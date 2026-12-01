@@ -46,6 +46,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -251,13 +255,157 @@ private fun PillChip(label: String, selected: Boolean, onClick: () -> Unit, modi
 }
 
 @Composable
+private fun LoginScreen(
+    initialError: String?,
+    onLoginSuccess: (AuthSession) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var loginInput by remember { mutableStateOf("") }
+    var passwordInput by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMessage by remember(initialError) { mutableStateOf(initialError) }
+
+    fun submitLogin() {
+        if (isLoading) return
+        scope.launch {
+            isLoading = true
+            errorMessage = null
+            when (val res = AuthManager.login(context, loginInput, passwordInput)) {
+                is AuthResult.Success -> onLoginSuccess(res.session)
+                is AuthResult.Error -> errorMessage = res.message
+            }
+            isLoading = false
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF1A1133), BgDark, BgDark)))
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Brush.linearGradient(listOf(AccentPurple, AccentCyan))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Text("SSD Music", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Acesso exclusivo para assinantes", color = Color(0xFFA0A0B8), fontSize = 13.sp)
+
+            Spacer(Modifier.height(28.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(CardDark)
+                    .border(1.dp, BorderGlass, RoundedCornerShape(20.dp))
+                    .padding(20.dp)
+            ) {
+                OutlinedTextField(
+                    value = loginInput,
+                    onValueChange = { loginInput = it },
+                    label = { Text("Telefone (com DDD) ou Login") },
+                    placeholder = { Text("Ex: 85999990000") },
+                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = AccentCyan) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(Modifier.height(14.dp))
+
+                OutlinedTextField(
+                    value = passwordInput,
+                    onValueChange = { passwordInput = it },
+                    label = { Text("Senha / Código de acesso") },
+                    leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = AccentCyan) },
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "Mostrar senha",
+                                tint = Color.Gray
+                            )
+                        }
+                    },
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submitLogin() }),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = errorMessage!!,
+                        color = Color(0xFFFF6B6B),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Spacer(Modifier.height(20.dp))
+
+                Button(
+                    onClick = { submitLogin() },
+                    enabled = !isLoading,
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentPurple)
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = Color.White)
+                    } else {
+                        Text("Entrar", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = "Cada acesso é liberado para 1 aparelho.\nPrecisa liberar troca de celular ou renovar? Fale com o suporte.",
+                color = Color(0xFF7A7A90),
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(8.dp))
+            Text("v${BuildConfig.VERSION_NAME}", color = Color(0xFF55556B), fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
 private fun ProfileSetupScreen(
     initialProfile: UserProfile?,
+    authSession: AuthSession?,
     isFirstRun: Boolean,
     onSave: (UserProfile) -> Unit,
-    onSkipOrBack: () -> Unit
+    onSkipOrBack: () -> Unit,
+    onLogout: () -> Unit
 ) {
-    var nameInput by remember(initialProfile) { mutableStateOf(initialProfile?.name.orEmpty()) }
+    var nameInput by remember(initialProfile, authSession) {
+        mutableStateOf(initialProfile?.name?.ifBlank { authSession?.nome.orEmpty() } ?: authSession?.nome.orEmpty())
+    }
     var chosenGenres by remember(initialProfile) { mutableStateOf(initialProfile?.genres?.toSet() ?: emptySet()) }
     var bandsInput by remember(initialProfile) { mutableStateOf(initialProfile?.bands?.joinToString(", ").orEmpty()) }
 
@@ -297,11 +445,41 @@ private fun ProfileSetupScreen(
                 }
             }
 
-            Spacer(Modifier.height(22.dp))
+            // Card com status da assinatura
+            if (authSession != null) {
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CardDark)
+                        .border(1.dp, BorderGlass, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Conta: ${authSession.login}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        val validade = if (authSession.vencimento.isNotBlank()) {
+                            "Plano válido até ${AuthManager.formatDateBr(authSession.vencimento)}"
+                        } else {
+                            "Acesso ativo"
+                        }
+                        Text(validade, color = OfflineGreen, fontSize = 12.sp)
+                    }
+                    TextButton(onClick = onLogout) {
+                        Icon(Icons.Default.Logout, contentDescription = null, tint = Color(0xFFFF6B6B), modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Sair", color = Color(0xFFFF6B6B), fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
             Text(
                 text = if (isFirstRun) "Monte seu perfil musical" else "Editar perfil musical",
                 color = Color.White,
-                fontSize = 26.sp,
+                fontSize = 25.sp,
                 fontWeight = FontWeight.ExtraBold
             )
             Spacer(Modifier.height(6.dp))
@@ -311,7 +489,7 @@ private fun ProfileSetupScreen(
                 fontSize = 14.sp
             )
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(18.dp))
             OutlinedTextField(
                 value = nameInput,
                 onValueChange = { nameInput = it },
@@ -320,7 +498,7 @@ private fun ProfileSetupScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(18.dp))
             Text("Quais estilos você gosta?", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             Spacer(Modifier.height(10.dp))
 
@@ -356,7 +534,7 @@ private fun ProfileSetupScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(20.dp))
             Button(
                 onClick = {
                     val bandsList = bandsInput.split(",").map { it.trim() }.filter { it.isNotBlank() }
@@ -389,6 +567,11 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     var bottomTab by remember { mutableStateOf(BottomTab.HOME) }
     var homeFilter by remember { mutableStateOf(HomeFilter.ALL) }
     var libraryFilter by remember { mutableStateOf(LibraryFilter.PLAYLISTS) }
+
+    // Controle de Acesso (Login)
+    var authSession by remember { mutableStateOf<AuthSession?>(null) }
+    var isCheckingAuth by remember { mutableStateOf(true) }
+    var authError by remember { mutableStateOf<String?>(null) }
 
     // Perfil & Estilos (abre antes das músicas na primeira vez)
     var userProfile by remember { mutableStateOf(LibraryManager.loadUserProfile(context)) }
@@ -470,6 +653,16 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         }
     }
 
+    fun performLogout() {
+        player?.pause()
+        AuthManager.logout(context)
+        authSession = null
+        authError = null
+        isEditingProfile = false
+        showExpandedPlayer = false
+        homeFeed = null
+    }
+
     // Monitora Bluetooth a cada 3 segundos
     LaunchedEffect(Unit) {
         while (true) {
@@ -493,7 +686,8 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         }
     }
 
-    LaunchedEffect(bottomTab) {
+    LaunchedEffect(bottomTab, authSession) {
+        if (authSession == null) return@LaunchedEffect
         if (bottomTab == BottomTab.PODCASTS && podcasts.isEmpty()) {
             isLoadingPodcasts = true
             podcasts = runCatching { YouTubeService.searchPodcasts("podcast Brasil completo") }.getOrDefault(emptyList())
@@ -543,7 +737,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
             if (pl.id == playlist.id) pl.copy(tracks = pl.tracks.filterNot { it.url == track.url }) else pl
         }
         LibraryManager.savePlaylists(context, playlists)
-        selectedPlaylist = playlists.find { it.id == playlist.id }
+        selectedPlaylist = playlists.find { it.id == selectedPlaylist?.id }
     }
 
     fun triggerDownload(track: Track) {
@@ -711,16 +905,72 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
             })
         }
         launch { updateInfo = UpdateManager.checkForUpdate() }
-        if (userProfile != null) {
-            reloadHome(userProfile, selectedGenre)
+
+        // Valida acesso salvo antes de liberar o app
+        isCheckingAuth = true
+        when (val res = AuthManager.verifyActiveSession(context)) {
+            is AuthResult.Success -> {
+                authSession = res.session
+                if (userProfile != null) {
+                    reloadHome(userProfile, selectedGenre)
+                }
+            }
+            is AuthResult.Error -> {
+                authSession = null
+                authError = res.message.ifBlank { null }
+            }
         }
+        isCheckingAuth = false
     }
 
-    // Tela cheia de Perfil ANTES de mostrar as músicas
+    // 1. Verificando acesso salvo
+    if (isCheckingAuth) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(Color(0xFF1A1133), BgDark, BgDark))),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Brush.linearGradient(listOf(AccentPurple, AccentCyan))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+                Spacer(Modifier.height(16.dp))
+                CircularProgressIndicator(color = AccentCyan, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
+                Spacer(Modifier.height(10.dp))
+                Text("Validando acesso...", color = Color(0xFFA0A0B8), fontSize = 13.sp)
+            }
+        }
+        return
+    }
+
+    // 2. Tela de Login (antes do Perfil e das Músicas)
+    if (authSession == null) {
+        LoginScreen(
+            initialError = authError,
+            onLoginSuccess = { session ->
+                authSession = session
+                authError = null
+                if (userProfile != null) {
+                    reloadHome(userProfile, selectedGenre)
+                }
+            }
+        )
+        return
+    }
+
+    // 3. Tela cheia de Perfil ANTES de mostrar as músicas
     if (showProfileScreen) {
         val isFirstRun = userProfile == null && !skippedInitialProfile
         ProfileSetupScreen(
             initialProfile = userProfile,
+            authSession = authSession,
             isFirstRun = isFirstRun,
             onSave = { newProfile ->
                 LibraryManager.saveUserProfile(context, newProfile)
@@ -737,7 +987,8 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                 } else {
                     isEditingProfile = false
                 }
-            }
+            },
+            onLogout = { performLogout() }
         )
         return
     }
@@ -1089,8 +1340,9 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                                 Spacer(Modifier.width(10.dp))
                                 Column {
                                     Text("SSD Music", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
-                                    val subHeader = if (!userProfile?.name.isNullOrBlank()) {
-                                        "Olá, ${userProfile!!.name} • v${BuildConfig.VERSION_NAME}"
+                                    val displayName = userProfile?.name?.ifBlank { authSession?.nome } ?: authSession?.nome
+                                    val subHeader = if (!displayName.isNullOrBlank()) {
+                                        "Olá, $displayName • v${BuildConfig.VERSION_NAME}"
                                     } else {
                                         "v${BuildConfig.VERSION_NAME}"
                                     }
