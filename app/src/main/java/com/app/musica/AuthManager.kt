@@ -29,7 +29,7 @@ sealed class AuthResult {
 
 object AuthManager {
     // COLE AQUI A URL DO SEU FIREBASE REALTIME DATABASE (sem a barra no final)
-    const val FIREBASE_BASE_URL = "https://SEU-PROJETO-default-rtdb.firebaseio.com"
+    const val FIREBASE_BASE_URL = "https://ssd-music-default-rtdb.firebaseio.com/"
 
     private const val PREFS = "ssd_music_auth"
     private const val KEY_LOGIN = "login"
