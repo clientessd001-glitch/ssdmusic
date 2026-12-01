@@ -306,7 +306,7 @@ private fun ProfileSetupScreen(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Escolha os estilos e bandas que você mais curte para o SSD Music já abrir com novidades feitas para você.",
+                text = "Escolha os estilos e bandas que você mais curte para o SSD Music já abrir com novidades, álbuns e mixes feitos para você.",
                 color = Color(0xFFA0A0B8),
                 fontSize = 14.sp
             )
@@ -711,7 +711,6 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
             })
         }
         launch { updateInfo = UpdateManager.checkForUpdate() }
-        // Só carrega as músicas automaticamente se o usuário já tiver perfil salvo
         if (userProfile != null) {
             reloadHome(userProfile, selectedGenre)
         }
@@ -745,6 +744,9 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
 
     val isShowingSearch = activeSearchQuery.isNotBlank()
     val displayAlbums = if (isShowingSearch) searchResults.albums else homeFeed?.newAlbums.orEmpty()
+    val forYouAlbums = homeFeed?.forYouAlbums.orEmpty()
+    val musicMixes = homeFeed?.musicMixes.orEmpty()
+    val similarBands = homeFeed?.similarBands.orEmpty()
     val displayArtists = if (isShowingSearch) searchResults.artists else homeFeed?.suggestedBands.orEmpty()
     val displaySongs = if (isShowingSearch) searchResults.songs else homeFeed?.trendingSongs.orEmpty()
 
@@ -1162,8 +1164,8 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                         if (loading) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentPurple) }
                         } else {
-                            LazyColumn(flingBehavior = fastFling, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                // Banner de Destaque dinâmico
+                            LazyColumn(flingBehavior = fastFling, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                // 1. Banner de Destaque dinâmico
                                 if (!isShowingSearch && homeFilter == HomeFilter.ALL && displaySongs.isNotEmpty()) {
                                     val bannerTag = if (selectedGenre != "Para Você") selectedGenre.uppercase() else "PARA VOCÊ"
                                     val bannerTitle = when {
@@ -1208,16 +1210,82 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                                     }
                                 }
 
+                                // 2. Catálogo: Álbuns para você
+                                if (!isShowingSearch && (homeFilter == HomeFilter.ALL || homeFilter == HomeFilter.ALBUMS) && forYouAlbums.isNotEmpty()) {
+                                    item {
+                                        Text("Álbuns para você", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.height(8.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            items(forYouAlbums) { album ->
+                                                AlbumCard(
+                                                    album = album,
+                                                    badgeText = "PARA VOCÊ",
+                                                    badgeColor = Color(0xFF00838F),
+                                                    onClick = { openAlbum(album) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 3. Catálogo: Mixes de Músicas
+                                if (!isShowingSearch && (homeFilter == HomeFilter.ALL || homeFilter == HomeFilter.ALBUMS) && musicMixes.isNotEmpty()) {
+                                    item {
+                                        Text("Mixes de Músicas", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.height(8.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            items(musicMixes) { mix ->
+                                                AlbumCard(
+                                                    album = mix,
+                                                    badgeText = "MIX",
+                                                    badgeColor = Color(0xFF6200EA),
+                                                    onClick = { openAlbum(mix) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 4. Catálogo: Bandas parecidas / No mesmo estilo do perfil
+                                if (!isShowingSearch && (homeFilter == HomeFilter.ALL || homeFilter == HomeFilter.ARTISTS) && similarBands.isNotEmpty()) {
+                                    item {
+                                        Text(homeFeed?.similarBandsTitle ?: "No mesmo estilo", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.height(10.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                            items(similarBands) { artist ->
+                                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(88.dp).clickable { openArtist(artist) }) {
+                                                    AsyncImage(
+                                                        model = artist.thumbnailUrl, contentDescription = artist.name,
+                                                        modifier = Modifier.size(80.dp).clip(CircleShape).border(1.5.dp, AccentCyan.copy(alpha = 0.7f), CircleShape).background(CardDark),
+                                                        contentScale = ContentScale.Crop
+                                                    )
+                                                    Spacer(Modifier.height(6.dp))
+                                                    Text(artist.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 5. Novos Álbuns (ou Álbuns na busca)
                                 if ((homeFilter == HomeFilter.ALL || homeFilter == HomeFilter.ALBUMS) && displayAlbums.isNotEmpty()) {
                                     item {
                                         Text(if (isShowingSearch) "Álbuns" else "Novos Álbuns", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.height(8.dp))
                                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                            items(displayAlbums) { album -> AlbumCard(album = album, showNewBadge = !isShowingSearch, onClick = { openAlbum(album) }) }
+                                            items(displayAlbums) { album ->
+                                                AlbumCard(
+                                                    album = album,
+                                                    badgeText = if (!isShowingSearch) "NOVO" else null,
+                                                    badgeColor = AccentPurple,
+                                                    onClick = { openAlbum(album) }
+                                                )
+                                            }
                                         }
                                     }
                                 }
 
+                                // 6. Sugestões de Bandas
                                 if ((homeFilter == HomeFilter.ALL || homeFilter == HomeFilter.ARTISTS) && displayArtists.isNotEmpty()) {
                                     item {
                                         Text(if (isShowingSearch) "Bandas e Artistas" else "Sugestões de Bandas", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -1238,6 +1306,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                                     }
                                 }
 
+                                // 7. Músicas / Novidades & Em Alta
                                 if ((homeFilter == HomeFilter.ALL || homeFilter == HomeFilter.SONGS) && displaySongs.isNotEmpty()) {
                                     item { Text(if (isShowingSearch) "Músicas" else "Novidades & Em Alta", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
                                     itemsIndexed(displaySongs) { idx, track ->
@@ -1435,7 +1504,12 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
 }
 
 @Composable
-private fun AlbumCard(album: Album, showNewBadge: Boolean, onClick: () -> Unit) {
+private fun AlbumCard(
+    album: Album,
+    badgeText: String? = null,
+    badgeColor: Color = AccentPurple,
+    onClick: () -> Unit
+) {
     Column(modifier = Modifier.width(138.dp).clickable { onClick() }) {
         Box {
             AsyncImage(
@@ -1443,10 +1517,10 @@ private fun AlbumCard(album: Album, showNewBadge: Boolean, onClick: () -> Unit) 
                 modifier = Modifier.size(138.dp).clip(RoundedCornerShape(16.dp)).border(1.dp, BorderGlass, RoundedCornerShape(16.dp)).background(CardDark),
                 contentScale = ContentScale.Crop
             )
-            if (showNewBadge) {
+            if (badgeText != null) {
                 Text(
-                    text = "NOVO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(6.dp)).background(AccentPurple).padding(horizontal = 6.dp, vertical = 2.dp)
+                    text = badgeText, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(6.dp)).background(badgeColor).padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
         }
@@ -1489,7 +1563,7 @@ private fun ArtistDetailScreen(
                 item {
                     Text("Álbuns", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(albums) { album -> AlbumCard(album = album, showNewBadge = false, onClick = { onAlbumClick(album) }) } }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(albums) { album -> AlbumCard(album = album, onClick = { onAlbumClick(album) }) } }
                     Spacer(Modifier.height(8.dp))
                 }
             }
