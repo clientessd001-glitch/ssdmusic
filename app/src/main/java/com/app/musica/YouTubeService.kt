@@ -49,9 +49,13 @@ data class SearchResults(
 )
 
 data class HomeFeed(
-    val newAlbums: List<Album>,
-    val trendingSongs: List<Track>,
-    val suggestedBands: List<Artist>
+    val newAlbums: List<Album> = emptyList(),
+    val forYouAlbums: List<Album> = emptyList(),
+    val musicMixes: List<Album> = emptyList(),
+    val similarBands: List<Artist> = emptyList(),
+    val similarBandsTitle: String = "No mesmo estilo",
+    val trendingSongs: List<Track> = emptyList(),
+    val suggestedBands: List<Artist> = emptyList()
 )
 
 private class OkHttpDownloader : Downloader() {
@@ -173,6 +177,22 @@ object YouTubeService {
             }
     }
 
+    suspend fun searchMixes(query: String): List<Album> = withContext(Dispatchers.IO) {
+        ensureInit()
+        val extractor = ServiceList.YouTube.getSearchExtractor("$query mix playlist", listOf("playlists"), "")
+        extractor.fetchPage()
+        extractor.initialPage.items
+            .filterIsInstance<PlaylistInfoItem>()
+            .map { item ->
+                Album(
+                    title = item.name.orEmpty(),
+                    artist = item.uploaderName.orEmpty(),
+                    url = item.url.orEmpty(),
+                    thumbnailUrl = bestThumb(item.thumbnails)
+                )
+            }
+    }
+
     suspend fun searchArtists(query: String): List<Artist> = withContext(Dispatchers.IO) {
         ensureInit()
         val extractor = ServiceList.YouTube.getSearchExtractor(query, listOf("channels"), "")
@@ -249,35 +269,82 @@ object YouTubeService {
         ensureInit()
 
         val albumsQuery: String
+        val forYouAlbumsQuery: String
+        val mixQuery: String
+        val similarBandsQuery: String
+        val similarTitle: String
         val songsQuery: String
         val bandsQuery: String
 
         if (selectedGenre != "Para Você") {
             albumsQuery = "lançamentos álbuns $selectedGenre"
+            forYouAlbumsQuery = "melhores álbuns completos $selectedGenre"
+            mixQuery = "as melhores de $selectedGenre"
+            similarBandsQuery = "principais bandas cantores $selectedGenre"
+            similarTitle = "No estilo de $selectedGenre"
             songsQuery = "músicas $selectedGenre em alta"
             bandsQuery = "bandas artistas $selectedGenre"
         } else if (profile != null && (profile.genres.isNotEmpty() || profile.bands.isNotEmpty())) {
+            val favBand = profile.bands.shuffled().firstOrNull()
+            val favGenre = profile.genres.shuffled().firstOrNull()
             val genreTerm = profile.genres.shuffled().take(2).joinToString(" ")
             val bandTerm = profile.bands.shuffled().take(2).joinToString(" ")
             val mainTerm = genreTerm.ifBlank { bandTerm }
             val songTerm = bandTerm.ifBlank { genreTerm }
+
             albumsQuery = "lançamentos álbuns $mainTerm"
+            forYouAlbumsQuery = if (favBand != null) {
+                "álbum completo $favBand ${favGenre.orEmpty()}".trim()
+            } else {
+                "melhores álbuns completos $mainTerm"
+            }
+            mixQuery = listOfNotNull(favBand, favGenre).joinToString(" ").ifBlank { mainTerm }
+
+            if (favBand != null) {
+                similarBandsQuery = "bandas cantores parecidos com $favBand"
+                similarTitle = "Parecido com $favBand"
+            } else {
+                similarBandsQuery = "bandas artistas estilo $favGenre"
+                similarTitle = "No mesmo estilo ($favGenre)"
+            }
+
             songsQuery = "novidades músicas $songTerm"
             bandsQuery = "bandas artistas $mainTerm"
         } else {
             albumsQuery = "lançamentos álbuns Brasil"
+            forYouAlbumsQuery = "álbuns mais ouvidos Brasil"
+            mixQuery = "sucessos Brasil"
+            similarBandsQuery = "cantores bandas em alta Brasil"
+            similarTitle = "Artistas no mesmo ritmo"
             songsQuery = "músicas em alta lançamentos Brasil"
             bandsQuery = "bandas artistas Brasil"
         }
 
         val albumsDeferred = async { runCatching { searchAlbums(albumsQuery) }.getOrDefault(emptyList()) }
+        val forYouAlbumsDeferred = async { runCatching { searchAlbums(forYouAlbumsQuery) }.getOrDefault(emptyList()) }
+        val mixesDeferred = async { runCatching { searchMixes(mixQuery) }.getOrDefault(emptyList()) }
+        val similarBandsDeferred = async { runCatching { searchArtists(similarBandsQuery) }.getOrDefault(emptyList()) }
         val songsDeferred = async { runCatching { searchSongs(songsQuery) }.getOrDefault(emptyList()) }
         val bandsDeferred = async { runCatching { searchArtists(bandsQuery) }.getOrDefault(emptyList()) }
 
+        val newAlbumsList = albumsDeferred.await().take(12)
+        val newAlbumUrls = newAlbumsList.map { it.url }.toSet()
+        val rawForYou = forYouAlbumsDeferred.await()
+        val filteredForYou = rawForYou.filterNot { it.url in newAlbumUrls }.ifEmpty { rawForYou }.take(12)
+
+        val suggestedList = bandsDeferred.await().take(12)
+        val suggestedUrls = suggestedList.map { it.url }.toSet()
+        val rawSimilar = similarBandsDeferred.await()
+        val filteredSimilar = rawSimilar.filterNot { it.url in suggestedUrls }.ifEmpty { rawSimilar }.take(12)
+
         HomeFeed(
-            newAlbums = albumsDeferred.await().take(12),
+            newAlbums = newAlbumsList,
+            forYouAlbums = filteredForYou,
+            musicMixes = mixesDeferred.await().take(12),
+            similarBands = filteredSimilar,
+            similarBandsTitle = similarTitle,
             trendingSongs = songsDeferred.await().take(15),
-            suggestedBands = bandsDeferred.await().take(12)
+            suggestedBands = suggestedList
         )
     }
 }
