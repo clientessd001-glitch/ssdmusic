@@ -28,8 +28,7 @@ sealed class AuthResult {
 }
 
 object AuthManager {
-    // COLE AQUI A URL DO SEU FIREBASE REALTIME DATABASE (sem a barra no final)
-    const val FIREBASE_BASE_URL = "https://ssd-music-default-rtdb.firebaseio.com/"
+    const val FIREBASE_BASE_URL = "https://ssd-music-default-rtdb.firebaseio.com"
 
     private const val PREFS = "ssd_music_auth"
     private const val KEY_LOGIN = "login"
@@ -93,11 +92,19 @@ object AuthManager {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
     }
 
-    suspend fun login(context: Context, rawLogin: String, rawPassword: String): AuthResult = withContext(Dispatchers.IO) {
-        if (FIREBASE_BASE_URL.contains("SEU-PROJETO")) {
-            return@withContext AuthResult.Error("Configure a URL do Firebase em AuthManager.kt antes de compilar.")
+    // Sinal leve de presença (Online) com ?print=silent para não retornar JSON no download
+    suspend fun sendHeartbeat(rawLogin: String) = withContext(Dispatchers.IO) {
+        val key = normalizeKey(rawLogin)
+        if (key.isBlank()) return@withContext
+        val url = "${FIREBASE_BASE_URL.trimEnd('/')}/usuarios/$key.json?print=silent"
+        runCatching {
+            val patchJson = JSONObject().put("lastSeen", System.currentTimeMillis()).toString()
+            val patchBody = patchJson.toRequestBody("application/json; charset=utf-8".toMediaType())
+            client.newCall(Request.Builder().url(url).patch(patchBody).build()).execute().close()
         }
+    }
 
+    suspend fun login(context: Context, rawLogin: String, rawPassword: String): AuthResult = withContext(Dispatchers.IO) {
         val key = normalizeKey(rawLogin)
         val pass = rawPassword.trim()
         if (key.isBlank() || pass.isBlank()) {
@@ -108,11 +115,13 @@ object AuthManager {
         val url = "${FIREBASE_BASE_URL.trimEnd('/')}/usuarios/$key.json"
 
         try {
-            val response = client.newCall(Request.Builder().url(url).get().build()).execute()
-            val body = response.body?.string()?.trim()
-            if (!response.isSuccessful) {
-                return@withContext AuthResult.Error("Erro ao conectar ao servidor (${response.code}).")
+            val body = client.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext AuthResult.Error("Erro ao conectar ao servidor (${response.code}).")
+                }
+                response.body?.string()?.trim()
             }
+
             if (body.isNullOrBlank() || body == "null") {
                 return@withContext AuthResult.Error("Usuário não encontrado. Verifique o número digitado.")
             }
@@ -134,14 +143,16 @@ object AuthManager {
                 return@withContext AuthResult.Error("Seu plano venceu em ${formatDateBr(vencimento)}. Renove para continuar.")
             }
 
-            // Trava de 1 aparelho por conta
+            // Trava de 1 aparelho por conta (com ?print=silent)
             if (savedDeviceId.isBlank()) {
-                val patchJson = JSONObject().put("deviceId", deviceId).toString()
+                val patchJson = JSONObject()
+                    .put("deviceId", deviceId)
+                    .put("lastSeen", System.currentTimeMillis())
+                    .toString()
                 val patchBody = patchJson.toRequestBody("application/json; charset=utf-8".toMediaType())
-                val patchReq = Request.Builder().url(url).patch(patchBody).build()
-                val patchRes = client.newCall(patchReq).execute()
-                patchRes.close()
-                if (!patchRes.isSuccessful) {
+                val patchReq = Request.Builder().url("$url?print=silent").patch(patchBody).build()
+                val ok = client.newCall(patchReq).execute().use { it.isSuccessful }
+                if (!ok) {
                     return@withContext AuthResult.Error("Não foi possível vincular este aparelho. Tente novamente.")
                 }
             } else if (savedDeviceId != deviceId) {
@@ -167,7 +178,6 @@ object AuthManager {
             return@withContext AuthResult.Error("")
         }
 
-        // Tenta validar online em tempo real
         when (val onlineCheck = login(context, login, senha)) {
             is AuthResult.Success -> onlineCheck
             is AuthResult.Error -> {
@@ -175,7 +185,6 @@ object AuthManager {
                     onlineCheck.message.startsWith("Erro ao conectar")
 
                 if (isNetworkError) {
-                    // Modo tolerância offline (para ouvir músicas baixadas)
                     val withinGrace = (System.currentTimeMillis() - lastCheck) <= OFFLINE_GRACE_MS
                     if (withinGrace && !isExpired(vencimento)) {
                         AuthResult.Success(
@@ -186,7 +195,6 @@ object AuthManager {
                         AuthResult.Error("Conecte-se à internet para validar seu plano.")
                     }
                 } else {
-                    // Conta bloqueada, vencida, excluída ou trocada de aparelho
                     logout(context)
                     onlineCheck
                 }
