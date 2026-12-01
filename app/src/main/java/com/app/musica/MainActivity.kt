@@ -663,6 +663,15 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         homeFeed = null
     }
 
+    // Sinal leve de presença (Online / Visto por último) a cada 60 segundos com ?print=silent
+    LaunchedEffect(authSession?.login) {
+        val activeLogin = authSession?.login ?: return@LaunchedEffect
+        while (true) {
+            AuthManager.sendHeartbeat(activeLogin)
+            delay(60_000L)
+        }
+    }
+
     // Monitora Bluetooth a cada 3 segundos
     LaunchedEffect(Unit) {
         while (true) {
