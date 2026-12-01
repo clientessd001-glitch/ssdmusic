@@ -1,8 +1,14 @@
 package com.app.musica
 
 import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -17,11 +23,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -54,7 +62,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-// Paleta Refinada do Protótipo SSD Music
+// Paleta SSD Music
 private val BgDark = Color(0xFF09090E)
 private val CardDark = Color(0xFF14141F)
 private val CardHighlight = Color(0xFF221B3A)
@@ -63,6 +71,11 @@ private val AccentPurple = Color(0xFF7C4DFF)
 private val AccentCyan = Color(0xFF00E5FF)
 private val OfflineGreen = Color(0xFF00E676)
 private val LiveRed = Color(0xFFFF3D57)
+
+private val HOME_GENRES = listOf(
+    "Para Você", "Forró", "Sertanejo", "Gospel", "Pagode",
+    "Funk", "Rock", "Pop", "MPB", "Eletrônica", "Rap/Trap", "Reggae"
+)
 
 class MainActivity : ComponentActivity() {
     private var controller: MediaController? = null
@@ -123,6 +136,25 @@ private fun formatDuration(seconds: Long): String {
     val m = (seconds % 3600) / 60
     val s = seconds % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}
+
+private fun isBluetoothAudioConnected(context: Context): Boolean {
+    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    return audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { device ->
+        device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+            device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
+                device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+                ))
+    }
+}
+
+private fun openBluetoothSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    context.startActivity(intent)
 }
 
 @Composable
@@ -194,9 +226,9 @@ private fun PrototypeSearchBar(
 }
 
 @Composable
-private fun PillChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun PillChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(20.dp))
             .background(
                 if (selected) Brush.horizontalGradient(listOf(AccentPurple, Color(0xFF5E35B1)))
@@ -204,14 +236,145 @@ private fun PillChip(label: String, selected: Boolean, onClick: () -> Unit) {
             )
             .border(1.dp, if (selected) Color.Transparent else BorderGlass, RoundedCornerShape(20.dp))
             .clickable { onClick() }
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             color = if (selected) Color.White else Color(0xFFB0B0C3),
             fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun ProfileSetupScreen(
+    initialProfile: UserProfile?,
+    isFirstRun: Boolean,
+    onSave: (UserProfile) -> Unit,
+    onSkipOrBack: () -> Unit
+) {
+    var nameInput by remember(initialProfile) { mutableStateOf(initialProfile?.name.orEmpty()) }
+    var chosenGenres by remember(initialProfile) { mutableStateOf(initialProfile?.genres?.toSet() ?: emptySet()) }
+    var bandsInput by remember(initialProfile) { mutableStateOf(initialProfile?.bands?.joinToString(", ").orEmpty()) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF1A1133), BgDark, BgDark)))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 18.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Brush.linearGradient(listOf(AccentPurple, AccentCyan))),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text("SSD Music", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                }
+                TextButton(onClick = onSkipOrBack) {
+                    Text(if (isFirstRun) "Pular" else "Voltar", color = AccentCyan, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Spacer(Modifier.height(22.dp))
+            Text(
+                text = if (isFirstRun) "Monte seu perfil musical" else "Editar perfil musical",
+                color = Color.White,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Escolha os estilos e bandas que você mais curte para o SSD Music já abrir com novidades feitas para você.",
+                color = Color(0xFFA0A0B8),
+                fontSize = 14.sp
+            )
+
+            Spacer(Modifier.height(20.dp))
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = { nameInput = it },
+                label = { Text("Seu nome (opcional)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(Modifier.height(20.dp))
+            Text("Quais estilos você gosta?", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Spacer(Modifier.height(10.dp))
+
+            HOME_GENRES.drop(1).chunked(3).forEach { rowGenres ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowGenres.forEach { g ->
+                        val isSel = g in chosenGenres
+                        PillChip(
+                            label = g,
+                            selected = isSel,
+                            onClick = { chosenGenres = if (isSel) chosenGenres - g else chosenGenres + g },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    repeat(3 - rowGenres.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Text("Bandas ou artistas favoritos", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = bandsInput,
+                onValueChange = { bandsInput = it },
+                placeholder = { Text("Ex: Henrique e Juliano, Aviões, Fernandinho") },
+                supportingText = { Text("Separe por vírgula se colocar mais de um.", color = Color.Gray) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(Modifier.height(22.dp))
+            Button(
+                onClick = {
+                    val bandsList = bandsInput.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                    onSave(UserProfile(nameInput.trim(), chosenGenres.toList(), bandsList))
+                },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AccentPurple)
+            ) {
+                Text(
+                    text = if (isFirstRun) "Começar a ouvir" else "Salvar preferências",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+        }
     }
 }
 
@@ -227,11 +390,21 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     var homeFilter by remember { mutableStateOf(HomeFilter.ALL) }
     var libraryFilter by remember { mutableStateOf(LibraryFilter.PLAYLISTS) }
 
+    // Perfil & Estilos (abre antes das músicas na primeira vez)
+    var userProfile by remember { mutableStateOf(LibraryManager.loadUserProfile(context)) }
+    var skippedInitialProfile by remember { mutableStateOf(false) }
+    var isEditingProfile by remember { mutableStateOf(false) }
+    var selectedGenre by remember { mutableStateOf("Para Você") }
+    val showProfileScreen = (userProfile == null && !skippedInitialProfile) || isEditingProfile
+
+    // Bluetooth
+    var isBtConnected by remember { mutableStateOf(isBluetoothAudioConnected(context)) }
+
     // Novidades & Busca
     var query by remember { mutableStateOf("") }
     var activeSearchQuery by remember { mutableStateOf("") }
     var homeFeed by remember { mutableStateOf<HomeFeed?>(null) }
-    var isLoadingHome by remember { mutableStateOf(true) }
+    var isLoadingHome by remember { mutableStateOf(false) }
     var searchResults by remember { mutableStateOf(SearchResults()) }
     var isSearching by remember { mutableStateOf(false) }
 
@@ -288,6 +461,22 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     // Auto-update
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
+
+    fun reloadHome(profile: UserProfile? = userProfile, genre: String = selectedGenre) {
+        scope.launch {
+            isLoadingHome = true
+            homeFeed = YouTubeService.loadHomeFeed(profile, genre)
+            isLoadingHome = false
+        }
+    }
+
+    // Monitora Bluetooth a cada 3 segundos
+    LaunchedEffect(Unit) {
+        while (true) {
+            isBtConnected = isBluetoothAudioConnected(context)
+            delay(3000)
+        }
+    }
 
     LaunchedEffect(player, isPlaying, currentTrack, currentRadio) {
         while (true) {
@@ -501,8 +690,9 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         }
     }
 
-    BackHandler(enabled = showExpandedPlayer || selectedAlbum != null || selectedArtist != null || selectedPlaylist != null) {
+    BackHandler(enabled = isEditingProfile || showExpandedPlayer || selectedAlbum != null || selectedArtist != null || selectedPlaylist != null) {
         when {
+            isEditingProfile -> isEditingProfile = false
             showExpandedPlayer -> showExpandedPlayer = false
             selectedAlbum != null -> selectedAlbum = null
             selectedArtist != null -> selectedArtist = null
@@ -521,11 +711,36 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
             })
         }
         launch { updateInfo = UpdateManager.checkForUpdate() }
-        launch {
-            isLoadingHome = true
-            homeFeed = YouTubeService.loadHomeFeed()
-            isLoadingHome = false
+        // Só carrega as músicas automaticamente se o usuário já tiver perfil salvo
+        if (userProfile != null) {
+            reloadHome(userProfile, selectedGenre)
         }
+    }
+
+    // Tela cheia de Perfil ANTES de mostrar as músicas
+    if (showProfileScreen) {
+        val isFirstRun = userProfile == null && !skippedInitialProfile
+        ProfileSetupScreen(
+            initialProfile = userProfile,
+            isFirstRun = isFirstRun,
+            onSave = { newProfile ->
+                LibraryManager.saveUserProfile(context, newProfile)
+                userProfile = newProfile
+                skippedInitialProfile = true
+                isEditingProfile = false
+                selectedGenre = "Para Você"
+                reloadHome(newProfile, "Para Você")
+            },
+            onSkipOrBack = {
+                if (isFirstRun) {
+                    skippedInitialProfile = true
+                    reloadHome(null, "Para Você")
+                } else {
+                    isEditingProfile = false
+                }
+            }
+        )
+        return
     }
 
     val isShowingSearch = activeSearchQuery.isNotBlank()
@@ -537,7 +752,6 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         containerColor = BgDark,
         bottomBar = {
             Column(modifier = Modifier.background(BgDark)) {
-                // Mini-Player Flutuante estilo Protótipo
                 val hasActiveMedia = currentRadio != null || currentTrack != null
                 if (hasActiveMedia) {
                     val title = currentRadio?.name ?: currentTrack!!.title
@@ -572,6 +786,10 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                                         Spacer(Modifier.width(6.dp))
                                         Icon(Icons.Default.OfflinePin, contentDescription = "Offline", tint = OfflineGreen, modifier = Modifier.size(14.dp))
                                     }
+                                    if (isBtConnected) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Icon(Icons.Default.BluetoothConnected, contentDescription = "Bluetooth", tint = AccentCyan, modifier = Modifier.size(14.dp))
+                                    }
                                 }
                                 Text(subtitle, color = if (currentRadio != null) LiveRed else Color(0xFFA0A0B8), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -597,7 +815,6 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                     }
                 }
 
-                // Barra Inferior
                 NavigationBar(containerColor = Color(0xFF0E0E16), tonalElevation = 0.dp) {
                     NavigationBarItem(
                         selected = bottomTab == BottomTab.HOME,
@@ -630,11 +847,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color(0xFF1A1133), BgDark, BgDark)
-                    )
-                )
+                .background(Brush.verticalGradient(listOf(Color(0xFF1A1133), BgDark, BgDark)))
                 .padding(padding)
         ) {
             when {
@@ -862,7 +1075,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                 // ABA NOVIDADES / BUSCA
                 else -> {
                     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        // Cabeçalho SSD Music
+                        // Cabeçalho SSD Music + Bluetooth + Perfil + Atualizar
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
@@ -873,18 +1086,41 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column {
-                                    Text("SSD Music", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-                                    Text("v${BuildConfig.VERSION_NAME}", color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("SSD Music", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+                                    val subHeader = if (!userProfile?.name.isNullOrBlank()) {
+                                        "Olá, ${userProfile!!.name} • v${BuildConfig.VERSION_NAME}"
+                                    } else {
+                                        "v${BuildConfig.VERSION_NAME}"
+                                    }
+                                    Text(subHeader, color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
-                            if (!isShowingSearch) {
-                                IconButton(onClick = {
-                                    scope.launch { isLoadingHome = true; homeFeed = YouTubeService.loadHomeFeed(); isLoadingHome = false }
-                                }) { Icon(Icons.Default.Refresh, contentDescription = "Atualizar", tint = Color(0xFFB0B0C3)) }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { openBluetoothSettings(context) }) {
+                                    Icon(
+                                        imageVector = if (isBtConnected) Icons.Default.BluetoothConnected else Icons.Default.Bluetooth,
+                                        contentDescription = "Bluetooth",
+                                        tint = if (isBtConnected) AccentCyan else Color(0xFFB0B0C3),
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                                IconButton(onClick = { isEditingProfile = true }) {
+                                    Icon(
+                                        imageVector = Icons.Default.AccountCircle,
+                                        contentDescription = "Meu Perfil",
+                                        tint = AccentCyan,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                                if (!isShowingSearch) {
+                                    IconButton(onClick = { reloadHome() }) {
+                                        Icon(Icons.Default.Refresh, contentDescription = "Atualizar", tint = Color(0xFFB0B0C3))
+                                    }
+                                }
                             }
                         }
 
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(12.dp))
 
                         PrototypeSearchBar(
                             value = query,
@@ -894,7 +1130,24 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                             onClear = { query = ""; activeSearchQuery = "" }
                         )
 
-                        Spacer(Modifier.height(12.dp))
+                        // Carrossel de Estilos Musicais
+                        if (!isShowingSearch) {
+                            Spacer(Modifier.height(10.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(HOME_GENRES) { genre ->
+                                    PillChip(
+                                        label = genre,
+                                        selected = selectedGenre == genre,
+                                        onClick = {
+                                            selectedGenre = genre
+                                            reloadHome(userProfile, genre)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
 
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(HomeFilter.entries) { tab ->
@@ -910,8 +1163,14 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentPurple) }
                         } else {
                             LazyColumn(flingBehavior = fastFling, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                // Banner de Destaque (só nas Novidades)
+                                // Banner de Destaque dinâmico
                                 if (!isShowingSearch && homeFilter == HomeFilter.ALL && displaySongs.isNotEmpty()) {
+                                    val bannerTag = if (selectedGenre != "Para Você") selectedGenre.uppercase() else "PARA VOCÊ"
+                                    val bannerTitle = when {
+                                        selectedGenre != "Para Você" -> "As melhores de $selectedGenre agora"
+                                        userProfile != null && (userProfile!!.genres.isNotEmpty() || userProfile!!.bands.isNotEmpty()) -> "Novidades escolhidas no seu estilo"
+                                        else -> "As mais tocadas agora no Brasil"
+                                    }
                                     item {
                                         Box(
                                             modifier = Modifier
@@ -923,9 +1182,9 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                                         ) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Column(Modifier.weight(1f)) {
-                                                    Text("DESTAQUES DO DIA", color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                    Text(bannerTag, color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                                     Spacer(Modifier.height(4.dp))
-                                                    Text("As mais tocadas agora no Brasil", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                                                    Text(bannerTitle, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                                                     Spacer(Modifier.height(10.dp))
                                                     Button(
                                                         onClick = { playFromQueue(displaySongs, 0) },
@@ -1013,11 +1272,25 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
-                    modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(CardDark).border(1.dp, BorderGlass, RoundedCornerShape(22.dp)).padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PillChip(label = "Áudio", selected = !isVideoMode, onClick = { if (isVideoMode) playFromQueue(queue, currentIndex, forceVideo = false, resumePosMs = currentPosMs) })
-                    PillChip(label = "Videoclipe", selected = isVideoMode, onClick = { if (!isVideoMode) playFromQueue(queue, currentIndex, forceVideo = true, resumePosMs = currentPosMs) })
+                    Spacer(Modifier.width(40.dp))
+                    Row(
+                        modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(CardDark).border(1.dp, BorderGlass, RoundedCornerShape(22.dp)).padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        PillChip(label = "Áudio", selected = !isVideoMode, onClick = { if (isVideoMode) playFromQueue(queue, currentIndex, forceVideo = false, resumePosMs = currentPosMs) })
+                        PillChip(label = "Videoclipe", selected = isVideoMode, onClick = { if (!isVideoMode) playFromQueue(queue, currentIndex, forceVideo = true, resumePosMs = currentPosMs) })
+                    }
+                    IconButton(onClick = { openBluetoothSettings(context) }) {
+                        Icon(
+                            imageVector = if (isBtConnected) Icons.Default.BluetoothConnected else Icons.Default.Bluetooth,
+                            contentDescription = "Bluetooth",
+                            tint = if (isBtConnected) AccentCyan else Color.Gray
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(14.dp))
