@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -55,8 +54,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -131,7 +128,11 @@ private enum class HomeFilter(val label: String) {
 }
 
 private enum class LibraryFilter(val label: String) {
-    PLAYLISTS("Playlists"), FAV_TRACKS("Favoritas"), FAV_ARTISTS("Artistas"), OFFLINE("Offline")
+    PLAYLISTS("Playlists"),
+    RECENT_ALBUMS("Álbuns"),
+    FAV_TRACKS("Favoritas"),
+    FAV_ARTISTS("Artistas"),
+    OFFLINE("Offline")
 }
 
 private fun formatDuration(seconds: Long): String {
@@ -251,6 +252,139 @@ private fun PillChip(label: String, selected: Boolean, onClick: () -> Unit, modi
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun AboutScreen(onBack: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF1A1133), BgDark, BgDark)))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = Color.White)
+                }
+                Spacer(Modifier.width(6.dp))
+                Text("Sobre o SSD Music", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+            }
+
+            Spacer(Modifier.height(22.dp))
+
+            Box(
+                modifier = Modifier
+                    .size(84.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Brush.linearGradient(listOf(AccentPurple, AccentCyan))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(46.dp))
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Text("SSD Music", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Versão ${BuildConfig.VERSION_NAME}",
+                color = AccentCyan,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CardHighlight)
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            )
+
+            Spacer(Modifier.height(24.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(CardDark)
+                    .border(1.dp, BorderGlass, RoundedCornerShape(18.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CardHighlight),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Code, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text("Desenvolvedor", color = Color(0xFF9A9AB0), fontSize = 12.sp)
+                        Text("Josimar Sousa", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                HorizontalDivider(color = BorderGlass)
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CardHighlight),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Business, contentDescription = null, tint = AccentPurple, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text("Empresa", color = Color(0xFF9A9AB0), fontSize = 12.sp)
+                        Text("SSD Soluções", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(CardDark)
+                    .border(1.dp, BorderGlass, RoundedCornerShape(18.dp))
+                    .padding(18.dp)
+            ) {
+                Text("Sobre o aplicativo", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Streaming de músicas, álbuns, videoclipes, podcasts, rádios ao vivo e modo offline desenvolvidos para entregar praticidade, economia de dados e reforço de áudio no dia a dia.",
+                    color = Color(0xFFA0A0B8),
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            }
+
+            Spacer(Modifier.height(26.dp))
+            Text(
+                text = "© 2026 SSD Soluções\nTodos os direitos reservados.",
+                color = Color(0xFF6E6E85),
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(16.dp))
+        }
     }
 }
 
@@ -401,6 +535,7 @@ private fun ProfileSetupScreen(
     isFirstRun: Boolean,
     onSave: (UserProfile) -> Unit,
     onSkipOrBack: () -> Unit,
+    onOpenAbout: () -> Unit,
     onLogout: () -> Unit
 ) {
     var nameInput by remember(initialProfile, authSession) {
@@ -551,6 +686,19 @@ private fun ProfileSetupScreen(
                     color = Color.White
                 )
             }
+
+            if (!isFirstRun) {
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onOpenAbout,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Default.Info, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sobre o SSD Music", color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
+            }
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -568,15 +716,28 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     var homeFilter by remember { mutableStateOf(HomeFilter.ALL) }
     var libraryFilter by remember { mutableStateOf(LibraryFilter.PLAYLISTS) }
 
+    // Estado centralizado no PlaybackService (mantém sincronizado mesmo com tela bloqueada)
+    val playbackState by PlaybackService.state.collectAsState()
+    val queue = playbackState.queue
+    val currentIndex = playbackState.currentIndex
+    val currentTrack = playbackState.currentTrack
+    val currentRadio = playbackState.currentRadio
+    val isPlayingOffline = playbackState.isPlayingOffline
+    val isVideoMode = playbackState.isVideoMode
+    val isLoadingAudio = playbackState.isLoadingAudio
+    val playbackSpeed = playbackState.playbackSpeed
+    val boostPercent = playbackState.boostPercent
+
     // Controle de Acesso (Login)
     var authSession by remember { mutableStateOf<AuthSession?>(null) }
     var isCheckingAuth by remember { mutableStateOf(true) }
     var authError by remember { mutableStateOf<String?>(null) }
 
-    // Perfil & Estilos (abre antes das músicas na primeira vez)
+    // Perfil, Sobre & Estilos
     var userProfile by remember { mutableStateOf(LibraryManager.loadUserProfile(context)) }
     var skippedInitialProfile by remember { mutableStateOf(false) }
     var isEditingProfile by remember { mutableStateOf(false) }
+    var showAboutScreen by remember { mutableStateOf(false) }
     var selectedGenre by remember { mutableStateOf("Para Você") }
     val showProfileScreen = (userProfile == null && !skippedInitialProfile) || isEditingProfile
 
@@ -595,17 +756,16 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     var podcastQuery by remember { mutableStateOf("") }
     var podcasts by remember { mutableStateOf<List<Track>>(emptyList()) }
     var isLoadingPodcasts by remember { mutableStateOf(false) }
-    var playbackSpeed by remember { mutableFloatStateOf(1f) }
 
     // Rádios
     var radioQuery by remember { mutableStateOf("") }
     var radios by remember { mutableStateOf<List<RadioStation>>(emptyList()) }
     var isLoadingRadios by remember { mutableStateOf(false) }
-    var currentRadio by remember { mutableStateOf<RadioStation?>(null) }
 
     // Biblioteca local
     var favTracks by remember { mutableStateOf(LibraryManager.loadFavoriteTracks(context)) }
     var favArtists by remember { mutableStateOf(LibraryManager.loadFavoriteArtists(context)) }
+    var recentAlbums by remember { mutableStateOf(LibraryManager.loadRecentAlbums(context)) }
     var playlists by remember { mutableStateOf(LibraryManager.loadPlaylists(context)) }
     var downloads by remember { mutableStateOf(LibraryManager.loadDownloadedTracks(context)) }
     var downloadingUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -627,19 +787,13 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     var newPlaylistName by remember { mutableStateOf("") }
     var trackToAddToPlaylist by remember { mutableStateOf<Track?>(null) }
 
-    // Fila, Player & Videoclipe
-    var queue by remember { mutableStateOf<List<Track>>(emptyList()) }
-    var currentIndex by remember { mutableIntStateOf(-1) }
-    val currentTrack = queue.getOrNull(currentIndex)
-    var isPlayingOffline by remember { mutableStateOf(false) }
-    var isVideoMode by remember { mutableStateOf(false) }
-
-    var isLoadingAudio by remember { mutableStateOf(false) }
+    // Estados locais da UI do player
     var isPlaying by remember { mutableStateOf(false) }
     var currentPosMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var showExpandedPlayer by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var uiErrorMsg by remember { mutableStateOf<String?>(null) }
+    val displayError = uiErrorMsg ?: playbackState.errorMsg
 
     // Auto-update
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
@@ -654,13 +808,18 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     }
 
     fun performLogout() {
-        player?.pause()
+        PlaybackService.pauseAndReset()
         AuthManager.logout(context)
         authSession = null
         authError = null
         isEditingProfile = false
+        showAboutScreen = false
         showExpandedPlayer = false
         homeFeed = null
+    }
+
+    fun recordRecentAlbum(album: Album) {
+        recentAlbums = LibraryManager.saveRecentAlbum(context, album)
     }
 
     // Sinal leve de presença (Online / Visto por último) a cada 60 segundos com ?print=silent
@@ -680,9 +839,16 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         }
     }
 
+    LaunchedEffect(currentTrack?.url) {
+        currentTrack?.let {
+            if (it.duration > 0) durationMs = it.duration * 1000L
+        }
+    }
+
     LaunchedEffect(player, isPlaying, currentTrack, currentRadio) {
         while (true) {
             player?.let { p ->
+                isPlaying = p.isPlaying
                 if (currentRadio == null) {
                     currentPosMs = p.currentPosition.coerceAtLeast(0L)
                     if (p.duration > 0) durationMs = p.duration
@@ -760,98 +926,35 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
             if (LibraryManager.downloadTrack(context, track)) {
                 downloads = LibraryManager.loadDownloadedTracks(context)
             } else {
-                errorMsg = "Falha ao baixar: ${track.title}"
+                uiErrorMsg = "Falha ao baixar: ${track.title}"
             }
             downloadingUrls = downloadingUrls - track.url
         }
     }
 
     fun playRadio(station: RadioStation) {
-        currentRadio = station
-        isVideoMode = false
-        isPlayingOffline = false
-        playbackSpeed = 1f
-        player?.setPlaybackSpeed(1f)
-        scope.launch {
-            isLoadingAudio = true
-            errorMsg = null
-            try {
-                val metadata = MediaMetadata.Builder()
-                    .setTitle(station.name)
-                    .setArtist("Rádio ao vivo • ${station.state}")
-                    .setArtworkUri(Uri.parse(station.favicon))
-                    .build()
-                val item = MediaItem.Builder().setUri(station.streamUrl).setMediaMetadata(metadata).build()
-                player?.setMediaItem(item)
-                player?.prepare()
-                player?.play()
-            } catch (e: Exception) {
-                errorMsg = "Erro na rádio: ${e.message}"
-            }
-            isLoadingAudio = false
-        }
+        uiErrorMsg = null
+        PlaybackService.playRadio(station)
     }
 
     fun playFromQueue(newQueue: List<Track>, startIndex: Int, forceVideo: Boolean = false, resumePosMs: Long? = null) {
         if (newQueue.isEmpty() || startIndex !in newQueue.indices) return
-        currentRadio = null
-        queue = newQueue
-        currentIndex = startIndex
-        isVideoMode = forceVideo
+        uiErrorMsg = null
         val track = newQueue[startIndex]
-
-        scope.launch {
-            isLoadingAudio = true
-            errorMsg = null
-            val savedPodPos = if (track.isPodcast) LibraryManager.getPodcastProgress(context, track.url) else 0L
-            val startPos = resumePosMs ?: savedPodPos
-            currentPosMs = startPos
-            durationMs = track.duration * 1000L
-
-            try {
-                val mediaUri: Uri? = if (forceVideo) {
-                    isPlayingOffline = false
-                    YouTubeService.getVideoUrl(track.url)?.let { Uri.parse(it) }
-                } else {
-                    val offlineFile = LibraryManager.getOfflineFile(context, track.url)
-                    if (offlineFile != null) {
-                        isPlayingOffline = true
-                        Uri.fromFile(offlineFile)
-                    } else {
-                        isPlayingOffline = false
-                        YouTubeService.getAudioUrl(track.url)?.let { Uri.parse(it) }
-                    }
-                }
-
-                if (mediaUri != null && player != null) {
-                    val metadata = MediaMetadata.Builder()
-                        .setTitle(track.title)
-                        .setArtist(track.artist)
-                        .setArtworkUri(Uri.parse(track.thumbnailUrl))
-                        .build()
-                    val item = MediaItem.Builder().setUri(mediaUri).setMediaMetadata(metadata).build()
-                    player?.setMediaItem(item)
-                    player?.prepare()
-                    if (startPos > 0L) player?.seekTo(startPos)
-                    player?.setPlaybackSpeed(if (track.isPodcast) playbackSpeed else 1f)
-                    player?.play()
-                } else {
-                    errorMsg = if (forceVideo) "Videoclipe indisponível." else "Áudio indisponível para: ${track.title}"
-                    if (forceVideo) isVideoMode = false
-                }
-            } catch (e: Exception) {
-                errorMsg = "Erro ao tocar: ${e.message}"
-            }
-            isLoadingAudio = false
-        }
+        val savedPodPos = if (track.isPodcast) LibraryManager.getPodcastProgress(context, track.url) else 0L
+        currentPosMs = resumePosMs ?: savedPodPos
+        durationMs = track.duration * 1000L
+        PlaybackService.playQueue(newQueue, startIndex, forceVideo, resumePosMs)
     }
 
     fun playNext() {
-        if (currentRadio == null && currentIndex + 1 < queue.size) playFromQueue(queue, currentIndex + 1)
+        uiErrorMsg = null
+        PlaybackService.playNext()
     }
 
     fun playPrevious() {
-        if (currentRadio == null && currentIndex - 1 >= 0) playFromQueue(queue, currentIndex - 1)
+        uiErrorMsg = null
+        PlaybackService.playPrevious()
     }
 
     fun openAlbum(album: Album) {
@@ -859,8 +962,8 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         albumTracks = emptyList()
         scope.launch {
             isLoadingAlbum = true
-            errorMsg = null
-            try { albumTracks = YouTubeService.getAlbumTracks(album.url) } catch (e: Exception) { errorMsg = "Erro ao abrir álbum: ${e.message}" }
+            uiErrorMsg = null
+            try { albumTracks = YouTubeService.getAlbumTracks(album.url) } catch (e: Exception) { uiErrorMsg = "Erro ao abrir álbum: ${e.message}" }
             isLoadingAlbum = false
         }
     }
@@ -871,12 +974,12 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         artistTracks = emptyList()
         scope.launch {
             isLoadingArtist = true
-            errorMsg = null
+            uiErrorMsg = null
             try {
                 val res = YouTubeService.searchAll(artist.name)
                 artistAlbums = res.albums.take(10)
                 artistTracks = res.songs.take(15)
-            } catch (e: Exception) { errorMsg = "Erro ao carregar artista: ${e.message}" }
+            } catch (e: Exception) { uiErrorMsg = "Erro ao carregar artista: ${e.message}" }
             isLoadingArtist = false
         }
     }
@@ -887,14 +990,15 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         bottomTab = BottomTab.HOME
         scope.launch {
             isSearching = true
-            errorMsg = null
-            try { searchResults = YouTubeService.searchAll(term) } catch (e: Exception) { errorMsg = "Erro na busca: ${e.message}" }
+            uiErrorMsg = null
+            try { searchResults = YouTubeService.searchAll(term) } catch (e: Exception) { uiErrorMsg = "Erro na busca: ${e.message}" }
             isSearching = false
         }
     }
 
-    BackHandler(enabled = isEditingProfile || showExpandedPlayer || selectedAlbum != null || selectedArtist != null || selectedPlaylist != null) {
+    BackHandler(enabled = showAboutScreen || isEditingProfile || showExpandedPlayer || selectedAlbum != null || selectedArtist != null || selectedPlaylist != null) {
         when {
+            showAboutScreen -> showAboutScreen = false
             isEditingProfile -> isEditingProfile = false
             showExpandedPlayer -> showExpandedPlayer = false
             selectedAlbum != null -> selectedAlbum = null
@@ -906,11 +1010,9 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     LaunchedEffect(Unit) {
         onBindController { mediaController ->
             player = mediaController
+            isPlaying = mediaController.isPlaying
             mediaController.addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_ENDED && currentRadio == null) playNext()
-                }
             })
         }
         launch { updateInfo = UpdateManager.checkForUpdate() }
@@ -974,6 +1076,12 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         return
     }
 
+    // 2.5 Tela Sobre o Aplicativo
+    if (showAboutScreen) {
+        AboutScreen(onBack = { showAboutScreen = false })
+        return
+    }
+
     // 3. Tela cheia de Perfil ANTES de mostrar as músicas
     if (showProfileScreen) {
         val isFirstRun = userProfile == null && !skippedInitialProfile
@@ -997,6 +1105,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                     isEditingProfile = false
                 }
             },
+            onOpenAbout = { showAboutScreen = true },
             onLogout = { performLogout() }
         )
         return
@@ -1048,8 +1157,12 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                                         Spacer(Modifier.width(6.dp))
                                         Icon(Icons.Default.OfflinePin, contentDescription = "Offline", tint = OfflineGreen, modifier = Modifier.size(14.dp))
                                     }
+                                    if (boostPercent > 0) {
+                                        Spacer(Modifier.width(5.dp))
+                                        Icon(Icons.Default.VolumeUp, contentDescription = "Volume Extra", tint = OfflineGreen, modifier = Modifier.size(14.dp))
+                                    }
                                     if (isBtConnected) {
-                                        Spacer(Modifier.width(6.dp))
+                                        Spacer(Modifier.width(5.dp))
                                         Icon(Icons.Default.BluetoothConnected, contentDescription = "Bluetooth", tint = AccentCyan, modifier = Modifier.size(14.dp))
                                     }
                                 }
@@ -1114,12 +1227,24 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
         ) {
             when {
                 selectedAlbum != null -> {
+                    val activeAlbum = selectedAlbum!!
                     AlbumDetailScreen(
-                        album = selectedAlbum!!, tracks = albumTracks, isLoading = isLoadingAlbum,
+                        album = activeAlbum, tracks = albumTracks, isLoading = isLoadingAlbum,
                         favTracks = favTracks, downloads = downloads, downloadingUrls = downloadingUrls,
                         currentTrackUrl = currentTrack?.url, flingBehavior = fastFling, onBack = { selectedAlbum = null },
-                        onPlayAll = { playFromQueue(albumTracks, 0) }, onShuffle = { playFromQueue(albumTracks.shuffled(), 0) },
-                        onTrackClick = { idx -> playFromQueue(albumTracks, idx) }, onToggleFav = ::toggleFavTrack,
+                        onPlayAll = {
+                            recordRecentAlbum(activeAlbum)
+                            playFromQueue(albumTracks, 0)
+                        },
+                        onShuffle = {
+                            recordRecentAlbum(activeAlbum)
+                            playFromQueue(albumTracks.shuffled(), 0)
+                        },
+                        onTrackClick = { idx ->
+                            recordRecentAlbum(activeAlbum)
+                            playFromQueue(albumTracks, idx)
+                        },
+                        onToggleFav = ::toggleFavTrack,
                         onDownload = ::triggerDownload, onAddToPlaylist = { trackToAddToPlaylist = it }
                     )
                 }
@@ -1286,6 +1411,37 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                                         }
                                     }
                                 }
+                                LibraryFilter.RECENT_ALBUMS -> {
+                                    if (recentAlbums.isEmpty()) {
+                                        item { Text("Nenhum álbum ouvido recentemente.", color = Color.Gray) }
+                                    } else {
+                                        items(recentAlbums) { album ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(CardDark)
+                                                    .border(1.dp, BorderGlass, RoundedCornerShape(14.dp))
+                                                    .clickable { openAlbum(album) }
+                                                    .padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                AsyncImage(
+                                                    model = album.thumbnailUrl,
+                                                    contentDescription = album.title,
+                                                    modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)),
+                                                    contentScale = ContentScale.Crop
+                                                )
+                                                Spacer(Modifier.width(12.dp))
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(album.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(album.artist, color = Color(0xFF9A9AB0), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                                Icon(Icons.Default.History, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(20.dp))
+                                            }
+                                        }
+                                    }
+                                }
                                 LibraryFilter.FAV_TRACKS -> {
                                     if (favTracks.isEmpty()) item { Text("Nenhuma música favorita ainda.", color = Color.Gray) }
                                     else itemsIndexed(favTracks) { idx, track ->
@@ -1337,9 +1493,9 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                 // ABA NOVIDADES / BUSCA
                 else -> {
                     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        // Cabeçalho SSD Music + Bluetooth + Perfil + Atualizar
+                        // Cabeçalho SSD Music + Bluetooth + Perfil + Sobre + Atualizar
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                 Box(
                                     modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(AccentPurple, AccentCyan))),
                                     contentAlignment = Alignment.Center
@@ -1348,36 +1504,44 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column {
-                                    Text("SSD Music", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+                                    Text("SSD Music", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                                     val displayName = userProfile?.name?.ifBlank { authSession?.nome } ?: authSession?.nome
                                     val subHeader = if (!displayName.isNullOrBlank()) {
                                         "Olá, $displayName • v${BuildConfig.VERSION_NAME}"
                                     } else {
                                         "v${BuildConfig.VERSION_NAME}"
                                     }
-                                    Text(subHeader, color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(subHeader, color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { openBluetoothSettings(context) }) {
+                                IconButton(onClick = { openBluetoothSettings(context) }, modifier = Modifier.size(38.dp)) {
                                     Icon(
                                         imageVector = if (isBtConnected) Icons.Default.BluetoothConnected else Icons.Default.Bluetooth,
                                         contentDescription = "Bluetooth",
                                         tint = if (isBtConnected) AccentCyan else Color(0xFFB0B0C3),
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
-                                IconButton(onClick = { isEditingProfile = true }) {
+                                IconButton(onClick = { isEditingProfile = true }, modifier = Modifier.size(38.dp)) {
                                     Icon(
                                         imageVector = Icons.Default.AccountCircle,
                                         contentDescription = "Meu Perfil",
                                         tint = AccentCyan,
-                                        modifier = Modifier.size(26.dp)
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                                IconButton(onClick = { showAboutScreen = true }, modifier = Modifier.size(38.dp)) {
+                                    Icon(
+                                        imageVector = Icons.Default.Info,
+                                        contentDescription = "Sobre",
+                                        tint = Color(0xFFB0B0C3),
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
                                 if (!isShowingSearch) {
-                                    IconButton(onClick = { reloadHome() }) {
-                                        Icon(Icons.Default.Refresh, contentDescription = "Atualizar", tint = Color(0xFFB0B0C3))
+                                    IconButton(onClick = { reloadHome() }, modifier = Modifier.size(38.dp)) {
+                                        Icon(Icons.Default.Refresh, contentDescription = "Atualizar", tint = Color(0xFFB0B0C3), modifier = Modifier.size(22.dp))
                                     }
                                 }
                             }
@@ -1418,7 +1582,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                             }
                         }
 
-                        errorMsg?.let { Spacer(Modifier.height(6.dp)); Text(it, color = Color(0xFFFF6B6B), fontSize = 13.sp) }
+                        displayError?.let { Spacer(Modifier.height(6.dp)); Text(it, color = Color(0xFFFF6B6B), fontSize = 13.sp) }
                         Spacer(Modifier.height(12.dp))
 
                         val loading = if (isShowingSearch) isSearching else isLoadingHome
@@ -1465,6 +1629,24 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                                                     contentDescription = null,
                                                     modifier = Modifier.size(84.dp).clip(RoundedCornerShape(14.dp)),
                                                     contentScale = ContentScale.Crop
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 1.5 Últimos Álbuns Ouvidos
+                                if (!isShowingSearch && (homeFilter == HomeFilter.ALL || homeFilter == HomeFilter.ALBUMS) && recentAlbums.isNotEmpty()) {
+                                    item {
+                                        Text("Últimos álbuns ouvidos", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.height(8.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            items(recentAlbums) { album ->
+                                                AlbumCard(
+                                                    album = album,
+                                                    badgeText = "RECENTE",
+                                                    badgeColor = Color(0xFF00897B),
+                                                    onClick = { openAlbum(album) }
                                                 )
                                             }
                                         }
@@ -1598,7 +1780,10 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
             containerColor = Color(0xFF10101A)
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
@@ -1634,7 +1819,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                 } else {
                     AsyncImage(
                         model = currentTrack.thumbnailUrl, contentDescription = null,
-                        modifier = Modifier.size(210.dp).clip(RoundedCornerShape(20.dp)).border(1.dp, BorderGlass, RoundedCornerShape(20.dp)),
+                        modifier = Modifier.size(200.dp).clip(RoundedCornerShape(20.dp)).border(1.dp, BorderGlass, RoundedCornerShape(20.dp)),
                         contentScale = ContentScale.Crop
                     )
                 }
@@ -1647,7 +1832,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(1f, 1.25f, 1.5f, 2f).forEach { spd ->
-                            PillChip(label = "${spd}x", selected = playbackSpeed == spd, onClick = { playbackSpeed = spd; player?.setPlaybackSpeed(spd) })
+                            PillChip(label = "${spd}x", selected = playbackSpeed == spd, onClick = { PlaybackService.setPlaybackSpeed(spd) })
                         }
                     }
                 }
@@ -1689,11 +1874,66 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                     }
                 }
 
+                // Controle de Volume Extra (Booster)
+                Spacer(Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CardDark)
+                        .border(1.dp, if (boostPercent > 0) AccentCyan.copy(alpha = 0.45f) else BorderGlass, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable {
+                                PlaybackService.setVolumeBoost(if (boostPercent > 0) 0 else 50)
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (boostPercent > 0) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                                contentDescription = "Volume Extra",
+                                tint = if (boostPercent > 0) OfflineGreen else Color.Gray,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Volume Extra", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = if (boostPercent == 0) "Normal" else "+$boostPercent%",
+                            color = if (boostPercent > 0) OfflineGreen else Color(0xFF9A9AB0),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Slider(
+                        value = boostPercent.toFloat(),
+                        onValueChange = { PlaybackService.setVolumeBoost(it.toInt()) },
+                        valueRange = 0f..100f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = if (boostPercent > 0) OfflineGreen else Color.Gray,
+                            activeTrackColor = OfflineGreen
+                        )
+                    )
+                    if (boostPercent >= 75) {
+                        Text(
+                            text = "Use com moderação em fones de ouvido.",
+                            color = Color(0xFFFFCA28),
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
                 Spacer(Modifier.height(12.dp))
                 Text("Fila (${queue.size})", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Start))
                 Spacer(Modifier.height(6.dp))
-                LazyColumn(flingBehavior = fastFling, modifier = Modifier.heightIn(max = 150.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    itemsIndexed(queue) { idx, item ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    queue.forEachIndexed { idx, item ->
                         Row(
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (idx == currentIndex) CardHighlight else Color.Transparent).clickable { playFromQueue(queue, idx) }.padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -1706,7 +1946,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                         }
                     }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(18.dp))
             }
         }
     }
