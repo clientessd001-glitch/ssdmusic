@@ -29,6 +29,8 @@ object LibraryManager {
     private const val KEY_PLAYLISTS = "user_playlists"
     private const val KEY_DOWNLOADS = "downloaded_tracks"
     private const val KEY_USER_PROFILE = "user_profile"
+    private const val KEY_RECENT_ALBUMS = "recent_albums"
+    private const val KEY_VOLUME_BOOST = "volume_boost_percent"
 
     private val client = OkHttpClient()
 
@@ -75,6 +77,58 @@ object LibraryManager {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_USER_PROFILE, obj.toString())
+            .apply()
+    }
+
+    // --- Últimos Álbuns Ouvidos ---
+    fun loadRecentAlbums(context: Context): List<Album> {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_RECENT_ALBUMS, "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                Album(
+                    title = o.optString("title"),
+                    artist = o.optString("artist"),
+                    url = o.optString("url"),
+                    thumbnailUrl = o.optString("thumbnailUrl")
+                )
+            }.filter { it.title.isNotBlank() && it.url.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveRecentAlbum(context: Context, album: Album, maxItems: Int = 15): List<Album> {
+        val current = loadRecentAlbums(context).filterNot { it.url == album.url }
+        val updated = (listOf(album) + current).take(maxItems)
+        val arr = JSONArray().apply {
+            updated.forEach { a ->
+                put(JSONObject().apply {
+                    put("title", a.title)
+                    put("artist", a.artist)
+                    put("url", a.url)
+                    put("thumbnailUrl", a.thumbnailUrl)
+                })
+            }
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_RECENT_ALBUMS, arr.toString())
+            .apply()
+        return updated
+    }
+
+    // --- Volume Extra (Booster 0..100%) ---
+    fun loadVolumeBoost(context: Context): Int {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt(KEY_VOLUME_BOOST, 0)
+            .coerceIn(0, 100)
+    }
+
+    fun saveVolumeBoost(context: Context, boostPercent: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_VOLUME_BOOST, boostPercent.coerceIn(0, 100))
             .apply()
     }
 
