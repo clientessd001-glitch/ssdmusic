@@ -1,77 +1,78 @@
-package com.app.musica
-
-import android.content.Context
-import android.content.Intent
-import androidx.core.content.FileProvider
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONObject
-import java.io.File
-
-data class UpdateInfo(
-    val versionCode: Int,
-    val tagName: String,
-    val apkUrl: String
-)
-
-object UpdateManager {
-    // TROQUE AQUI PELO SEU USUÁRIO E REPOSITÓRIO
-    private const val GITHUB_REPO = "clientessd001-glitch/ssdmusic"
-    private val client = OkHttpClient()
-
-    suspend fun checkForUpdate(): UpdateInfo? = withContext(Dispatchers.IO) {
-        try {
-            val request = Request.Builder()
-                .url("https://api.github.com/repos/$GITHUB_REPO/releases/latest")
-                .header("Accept", "application/vnd.github+json")
-                .build()
-
-            client.newCall(request).execute().use { res ->
-                if (!res.isSuccessful) return@withContext null
-                val json = JSONObject(res.body?.string() ?: return@withContext null)
-                val tag = json.optString("tag_name", "")
-                val remoteCode = tag.removePrefix("v").toIntOrNull() ?: return@withContext null
-
-                if (remoteCode <= BuildConfig.VERSION_CODE) return@withContext null
-
-                val assets = json.optJSONArray("assets") ?: return@withContext null
-                for (i in 0 until assets.length()) {
-                    val asset = assets.getJSONObject(i)
-                    val url = asset.optString("browser_download_url", "")
-                    if (url.endsWith(".apk")) {
-                        return@withContext UpdateInfo(remoteCode, tag, url)
+    updateInfo?.let { info ->
+        AlertDialog(
+            onDismissRequest = { if (!isDownloadingUpdate) updateInfo = null },
+            title = { Text("Atualização disponível (${info.tagName})") },
+            text = {
+                if (isDownloadingUpdate) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (updateProgress >= 100) "Abrindo instalador..." else "Baixando nova versão...",
+                                color = Color.White,
+                                fontSize = 14.sp
+                            )
+                            if (updateProgress >= 0) {
+                                Text(
+                                    text = "$updateProgress%",
+                                    color = AccentCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
+                        if (updateProgress >= 0) {
+                            LinearProgressIndicator(
+                                progress = { updateProgress / 100f },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = AccentCyan,
+                                trackColor = Color(0x33FFFFFF)
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = AccentCyan,
+                                trackColor = Color(0x33FFFFFF)
+                            )
+                        }
                     }
+                } else {
+                    Text("Uma nova versão do SSD Music está pronta para instalar.")
+                }
+            },
+            confirmButton = {
+                if (!isDownloadingUpdate) {
+                    Button(onClick = {
+                        scope.launch {
+                            isDownloadingUpdate = true
+                            updateProgress = 0
+                            val ok = UpdateManager.downloadAndInstall(
+                                context = context,
+                                apkUrl = info.apkUrl,
+                                onProgress = { pct -> updateProgress = pct }
+                            )
+                            isDownloadingUpdate = false
+                            if (ok) updateInfo = null
+                        }
+                    }) { Text("Atualizar agora") }
+                }
+            },
+            dismissButton = {
+                if (!isDownloadingUpdate) {
+                    TextButton(onClick = { updateInfo = null }) { Text("Depois") }
                 }
             }
-        } catch (_: Exception) { }
-        null
+        )
     }
-
-    suspend fun downloadAndInstall(context: Context, apkUrl: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-            val apkFile = File(dir, "app-update.apk")
-
-            val request = Request.Builder().url(apkUrl).build()
-            client.newCall(request).execute().use { res ->
-                if (!res.isSuccessful) return@withContext false
-                res.body?.byteStream()?.use { input ->
-                    apkFile.outputStream().use { output -> input.copyTo(output) }
-                }
-            }
-
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", apkFile)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
-}
