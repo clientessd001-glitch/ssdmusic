@@ -59,6 +59,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -124,7 +125,11 @@ private enum class BottomTab(val label: String) {
 }
 
 private enum class HomeFilter(val label: String) {
-    ALL("Tudo"), SONGS("Músicas"), ALBUMS("Álbuns"), ARTISTS("Bandas")
+    ALL("Tudo"),
+    SIMILAR("Parecidas"),
+    SONGS("Músicas"),
+    ALBUMS("Álbuns"),
+    ARTISTS("Bandas")
 }
 
 private enum class LibraryFilter(val label: String) {
@@ -580,7 +585,6 @@ private fun ProfileSetupScreen(
                 }
             }
 
-            // Card com status da assinatura
             if (authSession != null) {
                 Spacer(Modifier.height(14.dp))
                 Row(
@@ -619,7 +623,7 @@ private fun ProfileSetupScreen(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Escolha os estilos e bandas que você mais curte para o SSD Music já abrir com novidades, álbuns e mixes feitos para você.",
+                text = "Escolha os estilos e bandas que você mais curte para o SSD Music já abrir com novidades, álbuns e bandas parecidas feitas para você.",
                 color = Color(0xFFA0A0B8),
                 fontSize = 14.sp
             )
@@ -663,7 +667,7 @@ private fun ProfileSetupScreen(
             OutlinedTextField(
                 value = bandsInput,
                 onValueChange = { bandsInput = it },
-                placeholder = { Text("Ex: Henrique e Juliano, Aviões, Fernandinho") },
+                placeholder = { Text("Ex: Henrique e Juliano, Aviões, Sepultura") },
                 supportingText = { Text("Separe por vírgula se colocar mais de um.", color = Color.Gray) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -744,11 +748,13 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     // Bluetooth
     var isBtConnected by remember { mutableStateOf(isBluetoothAudioConnected(context)) }
 
-    // Novidades & Busca
+    // Novidades, Parecidas & Busca
     var query by remember { mutableStateOf("") }
     var activeSearchQuery by remember { mutableStateOf("") }
     var homeFeed by remember { mutableStateOf<HomeFeed?>(null) }
     var isLoadingHome by remember { mutableStateOf(false) }
+    var isRefreshingSimilar by remember { mutableStateOf(false) }
+    var lastSimilarSeed by remember { mutableStateOf<String?>(null) }
     var searchResults by remember { mutableStateOf(SearchResults()) }
     var isSearching by remember { mutableStateOf(false) }
 
@@ -778,6 +784,8 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     var selectedArtist by remember { mutableStateOf<Artist?>(null) }
     var artistAlbums by remember { mutableStateOf<List<Album>>(emptyList()) }
     var artistTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var artistSimilarBands by remember { mutableStateOf<List<Artist>>(emptyList()) }
+    var artistSimilarSongs by remember { mutableStateOf<List<Track>>(emptyList()) }
     var isLoadingArtist by remember { mutableStateOf(false) }
 
     var selectedPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
@@ -795,15 +803,63 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     var uiErrorMsg by remember { mutableStateOf<String?>(null) }
     val displayError = uiErrorMsg ?: playbackState.errorMsg
 
-    // Auto-update
+    // Auto-update com progresso
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateProgress by remember { mutableIntStateOf(0) }
 
     fun reloadHome(profile: UserProfile? = userProfile, genre: String = selectedGenre) {
         scope.launch {
             isLoadingHome = true
-            homeFeed = YouTubeService.loadHomeFeed(profile, genre)
+            val feed = YouTubeService.loadHomeFeed(
+                profile = profile,
+                selectedGenre = genre,
+                favoriteArtists = favArtists,
+                recentAlbums = recentAlbums
+            )
+            homeFeed = feed
+            lastSimilarSeed = feed.similarSeedLabel
             isLoadingHome = false
+        }
+    }
+
+    fun refreshSimilarOnly() {
+        if (isRefreshingSimilar) return
+        scope.launch {
+            isRefreshingSimilar = true
+            try {
+                val seedPool = buildList {
+                    userProfile?.bands?.forEach { add(it) }
+                    favArtists.forEach { add(it.name) }
+                    recentAlbums.forEach { add(it.artist) }
+                }.map { it.trim() }.filter { it.length >= 2 }.distinctBy { it.lowercase() }
+
+                val nextBand = if (selectedGenre == "Para Você" && seedPool.isNotEmpty()) {
+                    val different = seedPool.filterNot { it.equals(lastSimilarSeed, ignoreCase = true) }
+                    (if (different.isNotEmpty()) different else seedPool).shuffled().firstOrNull()
+                } else null
+
+                val nextGenre = if (selectedGenre != "Para Você") {
+                    selectedGenre
+                } else {
+                    userProfile?.genres?.shuffled()?.firstOrNull()
+                }
+
+                val discovery = YouTubeService.discoverSimilar(
+                    seedBand = nextBand,
+                    seedGenre = nextGenre
+                )
+                lastSimilarSeed = discovery.seedLabel
+                homeFeed = (homeFeed ?: HomeFeed()).copy(
+                    similarBands = discovery.bands,
+                    similarBandsTitle = discovery.title,
+                    similarSeedLabel = discovery.seedLabel,
+                    similarNewReleases = discovery.newReleases
+                )
+            } catch (e: Exception) {
+                uiErrorMsg = "Erro ao renovar bandas parecidas: ${e.message}"
+            }
+            isRefreshingSimilar = false
         }
     }
 
@@ -969,17 +1025,36 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     }
 
     fun openArtist(artist: Artist) {
+        selectedAlbum = null
+        selectedPlaylist = null
         selectedArtist = artist
         artistAlbums = emptyList()
         artistTracks = emptyList()
+        artistSimilarBands = emptyList()
+        artistSimilarSongs = emptyList()
         scope.launch {
             isLoadingArtist = true
             uiErrorMsg = null
             try {
-                val res = YouTubeService.searchAll(artist.name)
+                val resDeferred = async { YouTubeService.searchAll(artist.name) }
+                val simDeferred = async {
+                    runCatching {
+                        YouTubeService.discoverSimilar(
+                            seedBand = artist.name,
+                            seedGenre = null,
+                            excludeNames = setOf(artist.name)
+                        )
+                    }.getOrDefault(SimilarDiscovery())
+                }
+                val res = resDeferred.await()
+                val sim = simDeferred.await()
                 artistAlbums = res.albums.take(10)
                 artistTracks = res.songs.take(15)
-            } catch (e: Exception) { uiErrorMsg = "Erro ao carregar artista: ${e.message}" }
+                artistSimilarBands = sim.bands
+                artistSimilarSongs = sim.newReleases
+            } catch (e: Exception) {
+                uiErrorMsg = "Erro ao carregar artista: ${e.message}"
+            }
             isLoadingArtist = false
         }
     }
@@ -1116,6 +1191,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
     val forYouAlbums = homeFeed?.forYouAlbums.orEmpty()
     val musicMixes = homeFeed?.musicMixes.orEmpty()
     val similarBands = homeFeed?.similarBands.orEmpty()
+    val similarNewReleases = homeFeed?.similarNewReleases.orEmpty()
     val displayArtists = if (isShowingSearch) searchResults.artists else homeFeed?.suggestedBands.orEmpty()
     val displaySongs = if (isShowingSearch) searchResults.songs else homeFeed?.trendingSongs.orEmpty()
 
@@ -1252,12 +1328,28 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                 selectedArtist != null -> {
                     val isFavArtist = favArtists.any { it.name.equals(selectedArtist!!.name, ignoreCase = true) }
                     ArtistDetailScreen(
-                        artist = selectedArtist!!, isFavorite = isFavArtist, albums = artistAlbums, tracks = artistTracks,
-                        isLoading = isLoadingArtist, favTracks = favTracks, downloads = downloads, downloadingUrls = downloadingUrls,
-                        currentTrackUrl = currentTrack?.url, flingBehavior = fastFling, onBack = { selectedArtist = null },
-                        onToggleFavArtist = { toggleFavArtist(selectedArtist!!) }, onPlayAll = { playFromQueue(artistTracks, 0) },
-                        onAlbumClick = { openAlbum(it) }, onTrackClick = { idx -> playFromQueue(artistTracks, idx) },
-                        onToggleFavTrack = ::toggleFavTrack, onDownload = ::triggerDownload, onAddToPlaylist = { trackToAddToPlaylist = it }
+                        artist = selectedArtist!!,
+                        isFavorite = isFavArtist,
+                        albums = artistAlbums,
+                        tracks = artistTracks,
+                        similarBands = artistSimilarBands,
+                        similarSongs = artistSimilarSongs,
+                        isLoading = isLoadingArtist,
+                        favTracks = favTracks,
+                        downloads = downloads,
+                        downloadingUrls = downloadingUrls,
+                        currentTrackUrl = currentTrack?.url,
+                        flingBehavior = fastFling,
+                        onBack = { selectedArtist = null },
+                        onToggleFavArtist = { toggleFavArtist(selectedArtist!!) },
+                        onPlayAll = { playFromQueue(artistTracks, 0) },
+                        onAlbumClick = { openAlbum(it) },
+                        onArtistClick = { openArtist(it) },
+                        onTrackClick = { idx -> playFromQueue(artistTracks, idx) },
+                        onSimilarTrackClick = { idx -> playFromQueue(artistSimilarSongs, idx) },
+                        onToggleFavTrack = ::toggleFavTrack,
+                        onDownload = ::triggerDownload,
+                        onAddToPlaylist = { trackToAddToPlaylist = it }
                     )
                 }
 
@@ -1490,7 +1582,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                     }
                 }
 
-                // ABA NOVIDADES / BUSCA
+                // ABA NOVIDADES / PARECIDAS / BUSCA
                 else -> {
                     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp)) {
                         // Cabeçalho SSD Music + Bluetooth + Perfil + Sobre + Atualizar
@@ -1577,7 +1669,12 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                         Spacer(Modifier.height(8.dp))
 
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(HomeFilter.entries) { tab ->
+                            val filters = if (isShowingSearch) {
+                                HomeFilter.entries.filterNot { it == HomeFilter.SIMILAR }
+                            } else {
+                                HomeFilter.entries
+                            }
+                            items(filters) { tab ->
                                 PillChip(label = tab.label, selected = homeFilter == tab, onClick = { homeFilter = tab })
                             }
                         }
@@ -1588,6 +1685,143 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                         val loading = if (isShowingSearch) isSearching else isLoadingHome
                         if (loading) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = AccentPurple) }
+                        } else if (!isShowingSearch && homeFilter == HomeFilter.SIMILAR) {
+                            // VISÃO DEDICADA: BANDAS PARECIDAS + NOVIDADES QUE VOCÊ PODE GOSTAR
+                            LazyColumn(flingBehavior = fastFling, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                item {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(Brush.horizontalGradient(listOf(Color(0xFF311B92), Color(0xFF006064))))
+                                            .border(1.dp, BorderGlass, RoundedCornerShape(18.dp))
+                                            .padding(16.dp)
+                                    ) {
+                                        Column {
+                                            Text("DESCOBERTA NO SEU ESTILO", color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = homeFeed?.similarBandsTitle ?: "Bandas parecidas",
+                                                color = Color.White,
+                                                fontSize = 19.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = "Bandas parecidas com o que você ouve e novidades que você pode gostar.",
+                                                color = Color(0xFFD0D0E0),
+                                                fontSize = 12.sp
+                                            )
+                                            Spacer(Modifier.height(12.dp))
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Button(
+                                                    onClick = { if (similarNewReleases.isNotEmpty()) playFromQueue(similarNewReleases, 0) },
+                                                    enabled = similarNewReleases.isNotEmpty() && !isRefreshingSimilar,
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF1A1133)),
+                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                                ) {
+                                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Tocar novidades", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { refreshSimilarOnly() },
+                                                    enabled = !isRefreshingSimilar,
+                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                                ) {
+                                                    if (isRefreshingSimilar) {
+                                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = AccentCyan)
+                                                    } else {
+                                                        Icon(Icons.Default.Refresh, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(16.dp))
+                                                    }
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Outras bandas", color = Color.White, fontSize = 13.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (isRefreshingSimilar) {
+                                    item {
+                                        Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator(color = AccentCyan)
+                                        }
+                                    }
+                                } else {
+                                    if (similarBands.isNotEmpty()) {
+                                        item {
+                                            Text("Bandas no mesmo estilo (${similarBands.size})", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                                            Spacer(Modifier.height(10.dp))
+                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                items(similarBands) { artist ->
+                                                    val isFav = favArtists.any { it.name.equals(artist.name, ignoreCase = true) }
+                                                    Column(
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        modifier = Modifier
+                                                            .width(104.dp)
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .background(CardDark)
+                                                            .border(1.dp, BorderGlass, RoundedCornerShape(14.dp))
+                                                            .clickable { openArtist(artist) }
+                                                            .padding(10.dp)
+                                                    ) {
+                                                        Box {
+                                                            AsyncImage(
+                                                                model = artist.thumbnailUrl,
+                                                                contentDescription = artist.name,
+                                                                modifier = Modifier.size(72.dp).clip(CircleShape).border(1.5.dp, AccentCyan.copy(alpha = 0.7f), CircleShape).background(CardHighlight),
+                                                                contentScale = ContentScale.Crop
+                                                            )
+                                                            Icon(
+                                                                imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                                                contentDescription = "Favoritar",
+                                                                tint = if (isFav) Color(0xFFFF5252) else Color.White,
+                                                                modifier = Modifier
+                                                                    .align(Alignment.BottomEnd)
+                                                                    .size(22.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(Color(0xCC14141F))
+                                                                    .clickable { toggleFavArtist(artist) }
+                                                                    .padding(3.dp)
+                                                            )
+                                                        }
+                                                        Spacer(Modifier.height(6.dp))
+                                                        Text(artist.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (similarNewReleases.isNotEmpty()) {
+                                        item {
+                                            Text("Novidades que você pode gostar", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        itemsIndexed(similarNewReleases) { idx, track ->
+                                            TrackRow(
+                                                track = track,
+                                                isCurrent = track.url == currentTrack?.url && currentRadio == null,
+                                                isFavorite = favTracks.any { it.url == track.url },
+                                                isDownloaded = downloads.any { it.url == track.url },
+                                                isDownloading = track.url in downloadingUrls,
+                                                onClick = { playFromQueue(similarNewReleases, idx) },
+                                                onToggleFav = { toggleFavTrack(track) },
+                                                onDownload = { triggerDownload(track) },
+                                                onAddToPlaylist = { trackToAddToPlaylist = track }
+                                            )
+                                        }
+                                    } else {
+                                        item {
+                                            Text(
+                                                text = "Toque em \"Outras bandas\" ou adicione suas bandas favoritas no perfil para descobrir mais novidades.",
+                                                color = Color.Gray,
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         } else {
                             LazyColumn(flingBehavior = fastFling, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 // 1. Banner de Destaque dinâmico
@@ -1653,7 +1887,92 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                                     }
                                 }
 
-                                // 2. Catálogo: Álbuns para você
+                                // 2. Bandas parecidas + botão Trocar
+                                if (!isShowingSearch && (homeFilter == HomeFilter.ALL || homeFilter == HomeFilter.ARTISTS) && similarBands.isNotEmpty()) {
+                                    item {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = homeFeed?.similarBandsTitle ?: "Bandas parecidas",
+                                                color = Color.White,
+                                                fontSize = 18.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(CardDark)
+                                                    .border(1.dp, BorderGlass, RoundedCornerShape(12.dp))
+                                                    .clickable(enabled = !isRefreshingSimilar) { refreshSimilarOnly() }
+                                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                            ) {
+                                                if (isRefreshingSimilar) {
+                                                    CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp, color = AccentCyan)
+                                                } else {
+                                                    Icon(Icons.Default.Refresh, contentDescription = "Trocar", tint = AccentCyan, modifier = Modifier.size(14.dp))
+                                                }
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Trocar", color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                            items(similarBands) { artist ->
+                                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(88.dp).clickable { openArtist(artist) }) {
+                                                    AsyncImage(
+                                                        model = artist.thumbnailUrl, contentDescription = artist.name,
+                                                        modifier = Modifier.size(80.dp).clip(CircleShape).border(1.5.dp, AccentCyan.copy(alpha = 0.7f), CircleShape).background(CardDark),
+                                                        contentScale = ContentScale.Crop
+                                                    )
+                                                    Spacer(Modifier.height(6.dp))
+                                                    Text(artist.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 2.5 Novidades de bandas parecidas (preview na aba Tudo)
+                                if (!isShowingSearch && homeFilter == HomeFilter.ALL && similarNewReleases.isNotEmpty()) {
+                                    item {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("Novidades que você pode gostar", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                text = "Ver todas",
+                                                color = AccentCyan,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.clickable { homeFilter = HomeFilter.SIMILAR }
+                                            )
+                                        }
+                                    }
+                                    itemsIndexed(similarNewReleases.take(5)) { idx, track ->
+                                        TrackRow(
+                                            track = track,
+                                            isCurrent = track.url == currentTrack?.url && currentRadio == null,
+                                            isFavorite = favTracks.any { it.url == track.url },
+                                            isDownloaded = downloads.any { it.url == track.url },
+                                            isDownloading = track.url in downloadingUrls,
+                                            onClick = { playFromQueue(similarNewReleases, idx) },
+                                            onToggleFav = { toggleFavTrack(track) },
+                                            onDownload = { triggerDownload(track) },
+                                            onAddToPlaylist = { trackToAddToPlaylist = track }
+                                        )
+                                    }
+                                }
+
+                                // 3. Catálogo: Álbuns para você
                                 if (!isShowingSearch && (homeFilter == HomeFilter.ALL || homeFilter == HomeFilter.ALBUMS) && forYouAlbums.isNotEmpty()) {
                                     item {
                                         Text("Álbuns para você", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -1671,7 +1990,7 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                                     }
                                 }
 
-                                // 3. Catálogo: Mixes de Músicas
+                                // 4. Catálogo: Mixes de Músicas
                                 if (!isShowingSearch && (homeFilter == HomeFilter.ALL || homeFilter == HomeFilter.ALBUMS) && musicMixes.isNotEmpty()) {
                                     item {
                                         Text("Mixes de Músicas", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -1684,27 +2003,6 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
                                                     badgeColor = Color(0xFF6200EA),
                                                     onClick = { openAlbum(mix) }
                                                 )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 4. Catálogo: Bandas parecidas / No mesmo estilo do perfil
-                                if (!isShowingSearch && (homeFilter == HomeFilter.ALL || homeFilter == HomeFilter.ARTISTS) && similarBands.isNotEmpty()) {
-                                    item {
-                                        Text(homeFeed?.similarBandsTitle ?: "No mesmo estilo", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                                        Spacer(Modifier.height(10.dp))
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                            items(similarBands) { artist ->
-                                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(88.dp).clickable { openArtist(artist) }) {
-                                                    AsyncImage(
-                                                        model = artist.thumbnailUrl, contentDescription = artist.name,
-                                                        modifier = Modifier.size(80.dp).clip(CircleShape).border(1.5.dp, AccentCyan.copy(alpha = 0.7f), CircleShape).background(CardDark),
-                                                        contentScale = ContentScale.Crop
-                                                    )
-                                                    Spacer(Modifier.height(6.dp))
-                                                    Text(artist.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                }
                                             }
                                         }
                                     }
@@ -1990,16 +2288,77 @@ fun MusicAppScreen(onBindController: ((MediaController) -> Unit) -> Unit) {
             onDismissRequest = { if (!isDownloadingUpdate) updateInfo = null },
             title = { Text("Atualização disponível (${info.tagName})") },
             text = {
-                if (isDownloadingUpdate) Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp)); Spacer(Modifier.width(12.dp)); Text("Baixando nova versão...")
-                } else Text("Uma nova versão do SSD Music está pronta para instalar.")
+                if (isDownloadingUpdate) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (updateProgress >= 100) "Abrindo instalador..." else "Baixando nova versão...",
+                                color = Color.White,
+                                fontSize = 14.sp
+                            )
+                            if (updateProgress >= 0) {
+                                Text(
+                                    text = "$updateProgress%",
+                                    color = AccentCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
+                        if (updateProgress >= 0) {
+                            LinearProgressIndicator(
+                                progress = { updateProgress / 100f },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = AccentCyan,
+                                trackColor = Color(0x33FFFFFF)
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = AccentCyan,
+                                trackColor = Color(0x33FFFFFF)
+                            )
+                        }
+                    }
+                } else {
+                    Text("Uma nova versão do SSD Music está pronta para instalar.")
+                }
             },
             confirmButton = {
-                if (!isDownloadingUpdate) Button(onClick = {
-                    scope.launch { isDownloadingUpdate = true; UpdateManager.downloadAndInstall(context, info.apkUrl); isDownloadingUpdate = false; updateInfo = null }
-                }) { Text("Atualizar agora") }
+                if (!isDownloadingUpdate) {
+                    Button(onClick = {
+                        scope.launch {
+                            isDownloadingUpdate = true
+                            updateProgress = 0
+                            val ok = UpdateManager.downloadAndInstall(
+                                context = context,
+                                apkUrl = info.apkUrl,
+                                onProgress = { pct -> updateProgress = pct }
+                            )
+                            isDownloadingUpdate = false
+                            if (ok) updateInfo = null
+                        }
+                    }) { Text("Atualizar agora") }
+                }
             },
-            dismissButton = { if (!isDownloadingUpdate) TextButton(onClick = { updateInfo = null }) { Text("Depois") } }
+            dismissButton = {
+                if (!isDownloadingUpdate) {
+                    TextButton(onClick = { updateInfo = null }) { Text("Depois") }
+                }
+            }
         )
     }
 }
@@ -2033,11 +2392,28 @@ private fun AlbumCard(
 
 @Composable
 private fun ArtistDetailScreen(
-    artist: Artist, isFavorite: Boolean, albums: List<Album>, tracks: List<Track>, isLoading: Boolean,
-    favTracks: List<Track>, downloads: List<Track>, downloadingUrls: Set<String>, currentTrackUrl: String?,
-    flingBehavior: FlingBehavior, onBack: () -> Unit, onToggleFavArtist: () -> Unit, onPlayAll: () -> Unit,
-    onAlbumClick: (Album) -> Unit, onTrackClick: (Int) -> Unit, onToggleFavTrack: (Track) -> Unit,
-    onDownload: (Track) -> Unit, onAddToPlaylist: (Track) -> Unit
+    artist: Artist,
+    isFavorite: Boolean,
+    albums: List<Album>,
+    tracks: List<Track>,
+    similarBands: List<Artist>,
+    similarSongs: List<Track>,
+    isLoading: Boolean,
+    favTracks: List<Track>,
+    downloads: List<Track>,
+    downloadingUrls: Set<String>,
+    currentTrackUrl: String?,
+    flingBehavior: FlingBehavior,
+    onBack: () -> Unit,
+    onToggleFavArtist: () -> Unit,
+    onPlayAll: () -> Unit,
+    onAlbumClick: (Album) -> Unit,
+    onArtistClick: (Artist) -> Unit,
+    onTrackClick: (Int) -> Unit,
+    onSimilarTrackClick: (Int) -> Unit,
+    onToggleFavTrack: (Track) -> Unit,
+    onDownload: (Track) -> Unit,
+    onAddToPlaylist: (Track) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -2075,6 +2451,43 @@ private fun ArtistDetailScreen(
                         track = track, isCurrent = track.url == currentTrackUrl, isFavorite = favTracks.any { it.url == track.url },
                         isDownloaded = downloads.any { it.url == track.url }, isDownloading = track.url in downloadingUrls,
                         onClick = { onTrackClick(idx) }, onToggleFav = { onToggleFavTrack(track) }, onDownload = { onDownload(track) }, onAddToPlaylist = { onAddToPlaylist(track) }
+                    )
+                }
+            }
+            if (similarBands.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(6.dp))
+                    Text("Bandas parecidas com ${artist.name}", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(similarBands) { simBand ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.width(88.dp).clickable { onArtistClick(simBand) }
+                            ) {
+                                AsyncImage(
+                                    model = simBand.thumbnailUrl,
+                                    contentDescription = simBand.name,
+                                    modifier = Modifier.size(80.dp).clip(CircleShape).border(1.5.dp, AccentCyan.copy(alpha = 0.7f), CircleShape).background(CardDark),
+                                    contentScale = ContentScale.Crop
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(simBand.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
+            if (similarSongs.isNotEmpty()) {
+                item {
+                    Text("Novidades no mesmo estilo", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+                itemsIndexed(similarSongs.take(10)) { idx, track ->
+                    TrackRow(
+                        track = track, isCurrent = track.url == currentTrackUrl, isFavorite = favTracks.any { it.url == track.url },
+                        isDownloaded = downloads.any { it.url == track.url }, isDownloading = track.url in downloadingUrls,
+                        onClick = { onSimilarTrackClick(idx) }, onToggleFav = { onToggleFavTrack(track) }, onDownload = { onDownload(track) }, onAddToPlaylist = { onAddToPlaylist(track) }
                     )
                 }
             }
